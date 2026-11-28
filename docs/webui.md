@@ -13,7 +13,7 @@ Aerless Code has a web interface. It runs in your normal browser and talks to th
 
 The web interface is opencode's desktop app running in a browser, with the Aerless name, mark and dark theme. Chat, tools, permissions, diffs, files, terminals, sessions, projects, worktrees, models, providers, MCP servers, skills and settings all use the same server API as the terminal app, so a session started in one shows up in the other.
 
-By default it makes no calls to other sites: no Google favicon lookups, no GitHub contributor count, no opencode release notes, no opencode images. Links in the help menus go to aerless.io. Limit messages for opencode's own paid services (Zen, Go, Console) still link to opencode, because they only show up if you connected those services yourself.
+By default it makes no calls to other sites: no Google favicon lookups, no GitHub contributor count, no opencode release notes, no opencode images. Links in the help menus go to aerless.ai. Limit messages for opencode's own paid services (Zen, Go, Console) still link to opencode, because they only show up if you connected those services yourself.
 
 ## How it compares
 

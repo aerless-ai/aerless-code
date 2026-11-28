@@ -116,7 +116,7 @@ function aerless(args: string[]) {
   return Effect.tryPromise({
     try: async () => {
       const bin = aerlessBin()
-      if (!bin) throw new Error("The aerless program was not found. Install Aerless from aerless.io.")
+      if (!bin) throw new Error("The aerless program was not found. Install Aerless from aerless.ai.")
       const proc = Bun.spawn([bin, ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe" })
       const [out, err, code] = await Promise.all([
         new Response(proc.stdout).text(),

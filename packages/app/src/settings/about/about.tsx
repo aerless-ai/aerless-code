@@ -109,7 +109,7 @@ export function SettingsAbout(props: { active: boolean }) {
       </p>
 
       <p class="settings-about-faint">
-        <ExternalLink href="https://aerless.io">
+        <ExternalLink href="https://aerless.ai">
           <bdi dir="ltr">{language.t("settings.about.website")}</bdi>
         </ExternalLink>
       </p>

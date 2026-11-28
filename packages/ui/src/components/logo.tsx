@@ -1,6 +1,6 @@
 import { type ComponentProps } from "solid-js"
 
-// The aerless.io mark (haveapi apps/site/src/components/Logo.tsx), path data copied exactly.
+// The aerless.ai mark (haveapi apps/site/src/components/Logo.tsx), path data copied exactly.
 const MarkPaths = () => (
   <g fill="#d41f26">
     <path d="M392.2 388.0 L715.5 388.0 A68.5 68.5 0 0 0 774.2 284.4 L636.7 57.0 A117.2 117.2 0 0 0 534.5 0.5 L495.5 1.0 A127.5 127.5 0 0 0 388.5 60.3 L55.0 600.8 L0.0 691.6 L133.6 691.6 L427.5 216.3 A47.7 47.7 0 0 1 467.9 193.9 L546.7 193.9 A57.3 57.3 0 0 1 587.2 221.0 L640.6 309.2 L473.8 309.2 A58.5 58.5 0 0 0 424.5 336.5 L392.2 388.0Z" />

@@ -1028,7 +1028,7 @@ export const dict = {
   "settings.about.devVersion": "development",
   "settings.about.copyVersionFailed": "Failed to copy version",
   "settings.about.license": "Released under the MIT License",
-  "settings.about.website": "aerless.io",
+  "settings.about.website": "aerless.ai",
   "settings.about.description": "Aerless Code, the coding assistant with pictures built in",
   "settings.about.basedOn": "Built on opencode by Anomaly Innovations and its contributors",
   "settings.about.trademark": "OpenCode is a registered trademark of Anomaly Innovations, Inc.",
