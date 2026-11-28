@@ -1,8 +1,8 @@
 <p align="center">
-  <a href="https://aerless.io"><img src=".github/assets/banner.svg" alt="Aerless Code: code in your terminal, pictures built in" width="100%"></a>
+  <a href="https://aerless.ai"><img src=".github/assets/banner.svg" alt="Aerless Code: code in your terminal, pictures built in" width="100%"></a>
 </p>
 
-<p align="center"><a href="https://aerless.io"><b>AERLESS.IO</b></a></p>
+<p align="center"><a href="https://aerless.ai"><b>AERLESS.AI</b></a></p>
 
 <p align="center">
 Aerless Code is the coding assistant for your terminal, with pictures built in.<br>

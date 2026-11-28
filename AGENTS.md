@@ -3,7 +3,7 @@
 This is Aerless Code, the Aerless fork of opencode (binary `aerless-code`, folders `~/.config/aerless-code`, `~/.local/share/aerless-code`). The `aerless` CLI and picture studio that launch it live in `havecreator/haveapi` under `apps/cli`; the full handoff (what we changed vs opencode, Bun version, builds for 12 platforms, releases, Homebrew/Scoop) is `docs/aerless-handoff.md` there.
 
 - Bun **1.4.4** exactly (the `packageManager` in `package.json`). `bun install`, then `bun run dev` to run from source.
-- Commits here are authored `Aerless <code@aerless.io>`; anything public says Aerless, never havecreator.
+- Commits here are authored `Aerless <code@aerless.ai>`; anything public says Aerless, never havecreator.
 - Releases: `.github/workflows/release.yml` makes the draft as github-actions, then upload the builds and publish (see the handoff).
 
 ---

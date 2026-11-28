@@ -113,7 +113,7 @@ export const SettingsAppearance: Component = () => {
               description={
                 <>
                   {language.t("settings.general.row.theme.description")}{" "}
-                  <ExternalLink class="settings-link" href="https://aerless.io/docs">
+                  <ExternalLink class="settings-link" href="https://aerless.ai/docs">
                     {language.t("common.learnMore")}
                   </ExternalLink>
                 </>

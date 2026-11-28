@@ -16,7 +16,7 @@ function bin(name: string) {
 
 export async function run(name: "aerless" | "aerless-code", args: string[]) {
   const file = bin(name)
-  if (!file) throw new Error(`The ${name} program was not found. Install Aerless from aerless.io.`)
+  if (!file) throw new Error(`The ${name} program was not found. Install Aerless from aerless.ai.`)
   const proc = Bun.spawn([file, ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe" })
   const [out, err, code] = await Promise.all([
     new Response(proc.stdout).text(),

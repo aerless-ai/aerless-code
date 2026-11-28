@@ -1248,7 +1248,7 @@ function App() {
         name: "docs.open",
         title: "Open docs",
         run: () => {
-          openUrl("https://aerless.io/docs").catch(() => {})
+          openUrl("https://aerless.ai/docs").catch(() => {})
           dialog.clear()
         },
         category: "System",
