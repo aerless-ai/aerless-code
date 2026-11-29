@@ -1,5 +1,6 @@
 import type { CancelNotification, PromptRequest, PromptResponse, RequestError } from "@agentclientprotocol/sdk"
 import type { OpenCodeClient, OpenCodeEvent } from "@opencode/client/effect"
+import { Goal } from "@opencode/schema/goal"
 import { TokenUsage } from "@opencode/schema/token-usage"
 import {
   Cause,
@@ -287,6 +288,19 @@ export const make = Effect.fnUntraced(function* (input: {
       .pipe(Effect.catch(ACPClient.classify))
   })
 
+  // `/goal pause` and `clear` return before their change reaches the event feed, so read the goal for the client.
+  const sendGoal = Effect.fn("cli.acp.turn.goal")(
+    function* (attached: Attached) {
+      const goal = yield* input.client
+        .rpc(Goal.Definition)
+        .get({ sessionID: attached.id }, { location: { directory: attached.cwd } })
+      yield* input.connection.sessionUpdate({ sessionId: attached.id, update: ACPTranslate.goalUpdate(goal) })
+    },
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.logWarning("ACP goal update failed", cause),
+    ),
+  )
+
   const windDown = Effect.fnUntraced(function* (
     turn: Turn,
     events: Fiber.Fiber<ACPTranslate.Terminal, ACPError.Failure>,
@@ -316,7 +330,11 @@ export const make = Effect.fnUntraced(function* (input: {
       const events = yield* consume(turn).pipe(Effect.forkScoped)
       return yield* Effect.gen(function* () {
         yield* submit(attached, prompt)
-        if (prompt.command) return "succeeded" as const
+        // A goal's rounds run server-side after the command returns, so the turn follows them to their end.
+        if (prompt.command && prompt.start.type !== "goal") {
+          if (prompt.command.name === "goal") yield* sendGoal(attached)
+          return "succeeded" as const
+        }
         return yield* Fiber.join(events)
       }).pipe(Effect.onInterrupt(() => windDown(turn, events)))
     }).pipe(Effect.scoped)
