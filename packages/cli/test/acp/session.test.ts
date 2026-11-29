@@ -28,7 +28,7 @@ describe("acp session lifecycle over the wire", () => {
       _meta: { steering: { supported: true } },
     })
     expect(plain.authMethods).toEqual([
-      { id: "opencode-login", name: "Login with opencode", description: "Run `aerless-code auth login` in the terminal" },
+      { id: "opencode-login", name: "Sign in to Aerless", description: "Run `aerless-code auth login` in the terminal" },
     ])
     expect(terminal.authMethods?.[0]?._meta).toEqual({
       "terminal-auth": { command: "aerless-code", args: ["auth", "login"], label: "Aerless Code Login" },
@@ -36,7 +36,7 @@ describe("acp session lifecycle over the wire", () => {
     expect(standard.authMethods).toEqual([
       {
         id: "opencode-login",
-        name: "Login with opencode",
+        name: "Sign in to Aerless",
         description: "Run `aerless-code auth login` in the terminal",
         type: "terminal",
         args: ["--login"],
