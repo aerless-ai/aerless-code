@@ -53,8 +53,10 @@ const Job = Schema.Struct({
   generation_id: optionalNull(Schema.String),
   status: Schema.String,
   unsigned_urls: optionalNull(Schema.Array(Schema.String)),
-  expires_at: optionalNull(Schema.Number),
-  error: optionalNull(Schema.String),
+  // Gateways that speak OpenRouter's video API differ slightly: a single `url`, an ISO `expires_at`, `error.message`.
+  url: optionalNull(Schema.String),
+  expires_at: optionalNull(Schema.Union([Schema.Number, Schema.String])),
+  error: optionalNull(Schema.Union([Schema.String, Schema.Struct({ message: optionalNull(Schema.String) })])),
   usage: optionalNull(
     Schema.Struct({
       cost: optionalNull(Schema.Number),
@@ -69,6 +71,7 @@ const Job = Schema.Struct({
 
 const STATUS = {
   pending: "running",
+  queued: "running",
   in_progress: "running",
   completed: "completed",
   failed: "failed",
@@ -154,18 +157,17 @@ const decodeResult = Effect.fn("OpenRouterVideo.decodeResult")(function* (
   const output = yield* decodeJob(response)
   const job = output.value
   const status = MediaProtocol.state(STATUS, job.status)
+  const error = typeof job.error === "string" ? job.error : (job.error?.message ?? undefined)
   if (status === "running") return yield* output.pending(context.token)
   if (status === "failed") {
-    const message = `${route.name} generation failed${job.error ? `: ${job.error}` : ""}`
-    if (job.error && /content policy|moderat/i.test(job.error)) return yield* output.contentPolicy(message)
+    const message = `${route.name} generation failed${error ? `: ${error}` : ""}`
+    if (error && /content policy|moderat/i.test(error)) return yield* output.contentPolicy(message)
     return yield* output.ended("failed", message)
   }
   if (status !== "completed")
-    return yield* output.ended(
-      status,
-      `${route.name} job ${context.token} ${status}${job.error ? `: ${job.error}` : ""}`,
-    )
-  const urls = job.unsigned_urls ?? []
+    return yield* output.ended(status, `${route.name} job ${context.token} ${status}${error ? `: ${error}` : ""}`)
+  const urls = job.unsigned_urls?.length ? job.unsigned_urls : job.url ? [job.url] : []
+  const expiresAt = typeof job.expires_at === "string" ? Date.parse(job.expires_at) : (job.expires_at ?? NaN) * 1000
   if (urls.length === 0) return yield* output.invalid(`${route.name} completed without a video URL`)
   // The content URLs are OpenRouter's own and only download with the API key.
   const videos = yield* Effect.forEach(urls, (url) =>
@@ -173,7 +175,7 @@ const decodeResult = Effect.fn("OpenRouterVideo.decodeResult")(function* (
       Effect.map((credentials) =>
         Media.url(url, {
           mediaType: "video/mp4",
-          expiresAt: job.expires_at === undefined || job.expires_at === null ? undefined : job.expires_at * 1000,
+          expiresAt: Number.isNaN(expiresAt) ? undefined : expiresAt,
           ...credentials,
         }),
       ),
