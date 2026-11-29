@@ -28,17 +28,20 @@ export const prepare = Effect.fnUntraced(function* (catalog: Catalog, content: r
   const visible = parts.filter((part) => part.type !== "text" || (!part.synthetic && !part.ignored))
   const text = visible.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n")
   const slash = detectSlashCommand(text)
+  const command = slash ? catalog.commands.find((item) => item.name === slash.name) : undefined
   const id = SessionMessage.ID.create()
   return {
     start:
       slash && builtinCommands.get(slash.name)?.start === "compaction"
         ? { type: "compaction", id }
-        : { type: "input", id },
+        : command && slash?.name === "goal" && startsGoal(slash.args)
+          ? { type: "goal", id }
+          : { type: "input", id },
     text,
     files: visible.flatMap((part) => (part.type === "file" ? [{ uri: part.url, name: part.filename }] : [])),
     synthetic: parts.flatMap((part) => (part.type === "text" && part.synthetic ? [part.text] : [])),
     slash,
-    command: slash ? catalog.commands.find((item) => item.name === slash.name) : undefined,
+    command,
   } satisfies Prepared
 })
 
@@ -48,6 +51,12 @@ function referenceUnreadableFile(part: PromptPart) {
     Effect.as(part),
     Effect.orElseSucceed(() => linkReference(part.filename, part.url)),
   )
+}
+
+// `/goal <objective>` and `/goal resume` start an execution that runs the goal's rounds, so the turn follows it.
+// `pause` and `clear` only change the goal, and a bare `/goal` only reports it.
+function startsGoal(args: string) {
+  return args !== "" && !/^["'“‘]?(pause|clear)["'”’]?$/i.test(args)
 }
 
 function detectSlashCommand(text: string) {

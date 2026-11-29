@@ -140,6 +140,8 @@ export type WireOptions = {
     readonly text: string
     readonly signal: AbortSignal
   }>
+  /** Events for a session command, which the server admits without a body; a goal's rounds stream from here. */
+  readonly onCommand?: Hook<{ readonly sessionID: string; readonly name: string; readonly text: string }>
   readonly onInterrupt?: Hook<{ readonly sessionID: string }>
   readonly onFormCancel?: Hook<{ readonly sessionID: string; readonly formID: string }>
   readonly onFormReply?: Hook<FormReply>
@@ -289,6 +291,15 @@ export function ephemeralEvent<Type extends EphemeralEvent["type"]>(
 ) {
   return { id: "", created: 0, type, data, ...(location ? { location } : {}) }
 }
+
+/** The goal plugin's `changed` event: the goal after a write, or null once cleared. */
+export const goalChanged = (sessionID: string, goal: Record<string, unknown> | null) => ({
+  id: "",
+  created: 0,
+  type: "rpc.opencode.goal.changed" as const,
+  location: { directory: "/workspace" },
+  data: { sessionID, goal },
+})
 
 export const delivered = (sessionID: string, inboxID: string) =>
   durableEvent("session.inbox.delivered", { sessionID, inboxID })
@@ -831,8 +842,9 @@ function startServer(options: WireOptions, changed: () => void) {
         }),
       },
       "/api/session/:sessionID/command": {
-        POST: body(CommandBody, (req, input) => {
+        POST: body(CommandBody, async (req, input) => {
           fake.submissions.push({ kind: "command", sessionID: req.params.sessionID, ...input })
+          await emit(options.onCommand?.({ sessionID: req.params.sessionID, name: input.name, text: input.text }))
           return noContent()
         }),
       },
