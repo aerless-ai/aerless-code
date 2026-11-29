@@ -1,9 +1,11 @@
 import type { PromptResponse, SessionUpdate } from "@agentclientprotocol/sdk"
 import type { OpenCodeEvent } from "@opencode/client/effect"
+import { Goal } from "@opencode/schema/goal"
 import type { Session } from "@opencode/schema/session"
 import type { SessionError } from "@opencode/schema/session-error"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { TokenUsage } from "@opencode/schema/token-usage"
+import { Option, Schema } from "effect"
 import { ACPChild } from "./child"
 import { ACPCompaction } from "./compaction"
 import { ACPError } from "./error"
@@ -17,8 +19,14 @@ import {
 } from "./tool"
 
 const RetryMeta = "opencode/retry"
+const GoalMeta = "opencode/goal"
+const GoalChanged = `rpc.${Goal.Definition.id}.changed` as const
+const decodeGoalChanged = Schema.decodeUnknownOption(
+  Schema.Struct({ sessionID: Schema.String, goal: Schema.NullOr(Goal.State) }),
+)
 
-export type TurnStart = { readonly type: "input" | "compaction"; readonly id: SessionMessage.ID }
+/** A goal's input is a server-made notice whose ID the command does not return, so the first delivery starts the turn. */
+export type TurnStart = { readonly type: "input" | "compaction" | "goal"; readonly id: SessionMessage.ID }
 
 export type Terminal = "succeeded" | "failed" | "interrupted"
 
@@ -128,6 +136,12 @@ export function fold(state: TurnState, event: OpenCodeEvent, ctx: TurnContext): 
     asks.delete(settledID)
     return { state: { ...state, asks }, outputs: [{ _tag: "AskSettled", id: settledID }] }
   }
+  if (event.type === GoalChanged) {
+    const changed = decodeGoalChanged(event.data)
+    const update =
+      Option.isSome(changed) && changed.value.sessionID === ctx.sessionID ? goalUpdate(changed.value.goal) : undefined
+    return { state, outputs: update ? [{ _tag: "SessionUpdate", update }] : [] }
+  }
   if (!sessionID || (sessionID !== ctx.sessionID && !child)) return { state, outputs: [] }
   if (event.type === "session.inbox.enqueued") return { state: shellNoticed(state, event), outputs: [] }
   if (event.type === "session.inbox.delivered" || event.type === "session.inbox.cancelled") {
@@ -135,11 +149,30 @@ export function fold(state: TurnState, event: OpenCodeEvent, ctx: TurnContext): 
     const started =
       sessionID === ctx.sessionID &&
       event.type === "session.inbox.delivered" &&
-      (!ctx.start || event.data.inboxID === ctx.start.id)
+      (!ctx.start || ctx.start.type === "goal" || event.data.inboxID === ctx.start.id)
     return { state: started ? { ...settled, started: true } : settled, outputs: [] }
   }
   if (!child && !state.started) return { state, outputs: [] }
   return child ? childEvent(state, event, ctx, child) : rootEvent(state, event, ctx)
+}
+
+/**
+ * A goal change as a `session_info_update` whose `_meta["opencode/goal"]` holds the goal, or `null` once it is cleared.
+ * The goal is `{ id, objective, status: "active" | "paused" | "complete", reason?, rounds, maxRounds, stalls?,
+ * updatedAt }`; the server's boot ID is left out.
+ */
+export function goalUpdate(goal: Goal.State | null): SessionUpdate {
+  const meta = goal && {
+    id: goal.id,
+    objective: goal.objective,
+    status: goal.status,
+    ...(goal.reason === undefined ? {} : { reason: goal.reason }),
+    rounds: goal.rounds,
+    maxRounds: goal.maxRounds,
+    ...(goal.stalls === undefined ? {} : { stalls: goal.stalls }),
+    updatedAt: goal.updatedAt,
+  }
+  return { sessionUpdate: "session_info_update", _meta: { [GoalMeta]: meta } }
 }
 
 /** Whether work that outlives the turn, such as a background child or shell, can still wake the session. */
