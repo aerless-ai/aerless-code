@@ -149,7 +149,7 @@ describe("ai.video.status / result / cancel / OpenRouter", () => {
   it.effect("maps OpenRouter statuses, keeping unknown ones running", () =>
     Effect.gen(function* () {
       const statuses = yield* Effect.forEach(
-        ["pending", "in_progress", "completed", "failed", "cancelled", "expired", "warming_up"],
+        ["pending", "in_progress", "completed", "failed", "cancelled", "expired", "warming_up", "queued"],
         (status) =>
           ai.video
             .status(model, id)
@@ -162,6 +162,7 @@ describe("ai.video.status / result / cancel / OpenRouter", () => {
         { status: "error", reason: "failed" },
         { status: "error", reason: "cancelled" },
         { status: "error", reason: "expired" },
+        { status: "running" },
         { status: "running" },
       ])
     }),
@@ -246,6 +247,36 @@ describe("ai.video.status / result / cancel / OpenRouter", () => {
     ),
   )
 
+  it.effect("reads a gateway-shaped job: a single `url` and an ISO `expires_at`", () =>
+    Effect.gen(function* () {
+      const response = yield* ai.video.result(model, id)
+      expect(response.video.source).toEqual({
+        type: "url",
+        url: "https://openrouter.test/api/v1/videos/gen-vid-1-abc/content",
+        mediaType: "video/mp4",
+        expiresAt: Date.parse("2026-12-01T00:00:00Z"),
+      })
+      expect(response.video.headers?.authorization).toBe("Bearer test")
+    }).pipe(
+      Effect.provide(
+        layer((input) =>
+          Effect.succeed(
+            json(input, {
+              id,
+              object: "video",
+              model: "x-ai/grok-imagine-video-1.5-lite",
+              status: "completed",
+              seconds: 5,
+              resolution: "720p",
+              url: "https://openrouter.test/api/v1/videos/gen-vid-1-abc/content",
+              expires_at: "2026-12-01T00:00:00Z",
+            }),
+          ),
+        ),
+      ),
+    ),
+  )
+
   it.effect("fails a result read before the job finishes", () =>
     Effect.gen(function* () {
       const error = yield* ai.video.result(model, id).pipe(Effect.flip)
@@ -266,6 +297,11 @@ describe("ai.video.status / result / cancel / OpenRouter", () => {
       message: "OpenRouter Video generation failed: Content policy violation",
     },
     {
+      body: { status: "failed", error: { message: "Videos need an Aerless key" } },
+      tag: "ProviderInternal",
+      message: "OpenRouter Video generation failed: Videos need an Aerless key",
+    },
+    {
       body: { status: "expired", error: "Job exceeded maximum time to live" },
       tag: "InvalidRequest",
       message: "OpenRouter Video job gen-vid-1-abc expired: Job exceeded maximum time to live",
@@ -276,12 +312,14 @@ describe("ai.video.status / result / cancel / OpenRouter", () => {
       message: "OpenRouter Video job gen-vid-1-abc cancelled: Job was cancelled",
     },
   ]) {
-    it.effect(`fails the result of a job that ${terminal.body.status} with "${terminal.body.error}"`, () =>
-      Effect.gen(function* () {
-        const error = yield* ai.video.result(model, id).pipe(Effect.flip)
-        expect(error.reason._tag).toBe(terminal.tag)
-        expect(error.message).toBe(terminal.message)
-      }).pipe(Effect.provide(layer((input) => Effect.succeed(json(input, { id, ...terminal.body }))))),
+    it.effect(
+      `fails the result of a job that ${terminal.body.status} with ${JSON.stringify(terminal.body.error)}`,
+      () =>
+        Effect.gen(function* () {
+          const error = yield* ai.video.result(model, id).pipe(Effect.flip)
+          expect(error.reason._tag).toBe(terminal.tag)
+          expect(error.message).toBe(terminal.message)
+        }).pipe(Effect.provide(layer((input) => Effect.succeed(json(input, { id, ...terminal.body }))))),
     )
   }
 
