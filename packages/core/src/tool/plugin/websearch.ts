@@ -17,6 +17,7 @@ const providerSelectionLock = Semaphore.makeUnsafe(1)
 const httpErrors = new Map([
   [429, "Web search rate limited (HTTP 429)"],
   [401, "Web search authentication failed (HTTP 401)"],
+  [403, "Web search needs an account key; the free key cannot search (HTTP 403)"],
 ])
 
 export const description = `Search the web using the user's selected search integration. Use this for current information beyond knowledge cutoff.
