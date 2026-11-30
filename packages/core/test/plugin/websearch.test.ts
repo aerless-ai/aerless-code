@@ -2,6 +2,9 @@ import { beforeEach, describe, expect } from "bun:test"
 import { Effect } from "effect"
 import { Integration } from "@opencode/core/integration"
 import { WebSearch } from "@opencode/core/websearch"
+import { Config } from "@opencode/core/config"
+import { Document, Info } from "@opencode/schema/config"
+import { WebSearchAerless } from "@opencode/core/plugin/websearch/aerless"
 import { WebSearchExa } from "@opencode/core/plugin/websearch/exa"
 import { WebSearchFirecrawl } from "@opencode/core/plugin/websearch/firecrawl"
 import { WebSearchParallel } from "@opencode/core/plugin/websearch/parallel"
@@ -217,6 +220,36 @@ describe("built-in web search providers", () => {
         },
       })
       expect(JSON.stringify(output)).not.toContain("parallel-secret")
+    }),
+  )
+
+  it.effect("searches through the AERless gateway with the aerless provider's key, and only where it is configured", () =>
+    Effect.gen(function* () {
+      resetWebSearchFixture(
+        JSON.stringify({ object: "list", results: [{ title: "Effect", url: "https://effect.website", snippet: "Docs" }] }),
+      )
+      const websearch = yield* WebSearch.Service
+      const context = host({ websearch: webSearchHost(websearch) })
+      const withEntries = (entries: Document[]) =>
+        Effect.provideService(Config.Service, { entries: () => Effect.succeed(entries) } as unknown as Config.Interface)
+      yield* WebSearchAerless.Plugin.effect(context).pipe(withEntries([]))
+      expect(yield* websearch.providers()).toEqual([])
+
+      const settings = { baseURL: "https://gateway.example/v1/", apiKey: "aer-key\n" }
+      yield* WebSearchAerless.Plugin.effect(context).pipe(
+        withEntries([new Document({ type: "document", info: new Info({ providers: { aerless: { settings } } }) })]),
+      )
+      expect(yield* websearch.query({ query: "effect", providerID: WebSearch.ID.make("aerless") })).toEqual(
+        new WebSearch.Response({
+          providerID: WebSearch.ID.make("aerless"),
+          results: [{ url: "https://effect.website", title: "Effect", content: "Docs", time: {} }],
+        }),
+      )
+      expect(requests[0]).toMatchObject({
+        url: "https://gateway.example/v1/search",
+        headers: { authorization: "Bearer aer-key" },
+        body: { query: "effect", max_results: 8 },
+      })
     }),
   )
 

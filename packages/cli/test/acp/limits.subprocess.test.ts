@@ -94,3 +94,37 @@ describe("acp gateway mode subprocess", () => {
     expect(JSON.stringify(message.params)).toContain('"mode":"supervisor"')
   }, 60_000)
 })
+
+describe("acp gateway cost subprocess", () => {
+  const answer = (cost: number) => {
+    const chunks = [
+      { choices: [{ delta: { role: "assistant", content: "done" }, finish_reason: null }], usage: null },
+      { choices: [{ delta: {}, finish_reason: "stop" }], usage: null },
+      { choices: [], usage: { prompt_tokens: 10, completion_tokens: 1, total_tokens: 11, cost } },
+    ]
+    return new Response(`${chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("")}data: [DONE]\n\n`, {
+      headers: { "content-type": "text/event-stream", "x-aerless-mode": "code" },
+    })
+  }
+  const costMeta = (candidate: { params?: unknown }) => {
+    const params: unknown = candidate.params
+    const update = typeof params === "object" && params !== null && "update" in params ? params.update : undefined
+    const meta = typeof update === "object" && update !== null && "_meta" in update ? update._meta : undefined
+    return typeof meta === "object" && meta !== null && "aerless/cost" in meta
+  }
+
+  test("tells the client what the gateway charged to credit for the turn", async () => {
+    await using fixture = await createAcpFixture({ respond: () => answer(0.0021) })
+    const acp = fixture.spawn()
+    await initialize(acp)
+    const { sessionId } = await newSession(acp, fixture.home)
+    const response = await acp.request<PromptResponse>(
+      "session/prompt",
+      { sessionId, prompt: [{ type: "text", text: "hello" }] },
+      30_000,
+    )
+    expect(response.error).toBeUndefined()
+    const message = await acp.waitForMessage(costMeta, "the turn cost")
+    expect(JSON.stringify(message.params)).toContain('"usd":0.0021')
+  }, 60_000)
+})

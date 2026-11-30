@@ -656,6 +656,43 @@ describe("acp turn translation", () => {
   })
 })
 
+describe("acp turn cost", () => {
+  const step = (id: string, cost: number, mode?: string, sessionID: string = root) =>
+    durableEvent("session.step.ended", {
+      sessionID,
+      assistantMessageID: id,
+      finish: "stop",
+      cost,
+      tokens: usage(1, 1),
+      ...(mode ? { mode } : {}),
+    })
+  const costs = (events: OpenCodeEventEncoded[], context = ctx) =>
+    updates(run(live(...events), context).outputs).flatMap((update) =>
+      "_meta" in update && update._meta && "aerless/cost" in update._meta ? [update._meta["aerless/cost"]] : [],
+    )
+
+  test("sums what the gateway charged over the turn, on the message just answered", () => {
+    const [first, second] = costs([step("msg_1", 0.001, "code"), step("msg_2", 0.0011, "code")])
+    expect(first).toEqual({ messageId: "msg_1", usd: 0.001 })
+    expect(second).toMatchObject({ messageId: "msg_2" })
+    expect((second as { usd: number }).usd).toBeCloseTo(0.0021, 10)
+  })
+
+  test("says nothing for a turn a plan or the free key covered, or one the gateway did not answer", () => {
+    expect(costs([step("msg_1", 0, "code")])).toEqual([])
+    expect(costs([step("msg_1", 0.5)])).toEqual([])
+  })
+
+  test("counts a sub-agent's requests in the turn's total", () => {
+    const events = [
+      childCreated("ses_child", root, "Look"),
+      step("msg_c", 0.002, "code", "ses_child"),
+      step("msg_1", 0.001, "code"),
+    ]
+    expect(costs(events, { ...ctx, childUpdates: true })).toEqual([{ messageId: "msg_1", usd: 0.003 }])
+  })
+})
+
 function translate(row: Row) {
   const context = { ...ctx, ...row.ctx }
   if (row.messages) {
