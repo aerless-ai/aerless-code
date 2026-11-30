@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { AIError, ProviderInternalError, TransportError } from "@opencode/ai/effect"
+import { AIError, ProviderInternalError, QuotaExceededError, RateLimitError, TransportError } from "@opencode/ai/effect"
 import { ModelRetry } from "@opencode/core/model-retry"
 import { Agent } from "@opencode/schema/agent"
 import { Model } from "@opencode/schema/model"
@@ -83,10 +83,26 @@ describe("SessionRunnerRetry.policy", () => {
     }),
   )
 
-  it.effect("keeps a refused connection on the general allowance", () =>
+  it.effect("keeps a refused connection off the unreachable schedule and retries it twice", () =>
     Effect.gen(function* () {
       expect(ModelRetry.isUnreachable(refused)).toBe(false)
-      expect(yield* decisions(refused, 11)).toEqual([...Array(10).fill(true), false])
+      expect(yield* decisions(refused, 4)).toEqual([true, true, false, false])
+    }),
+  )
+
+  it.effect("keeps retrying a rate limit that clears within a minute", () =>
+    Effect.gen(function* () {
+      const brief = new AIError({ reason: new RateLimitError({ message: "Slow down", retryAfterMs: 20_000 }) })
+      expect(yield* decisions(brief, 3)).toEqual([true, true, true])
+    }),
+  )
+
+  it.effect("gives up at once on a rate limit or quota that asks for more than a minute", () =>
+    Effect.gen(function* () {
+      const daily = new AIError({ reason: new RateLimitError({ message: "Free limit", retryAfterMs: 6_008_000 }) })
+      const quota = new AIError({ reason: new QuotaExceededError({ message: "Quota", retryAfterMs: 61_000 }) })
+      expect(yield* decisions(daily, 2)).toEqual([false, false])
+      expect(yield* decisions(quota, 1)).toEqual([false])
     }),
   )
 

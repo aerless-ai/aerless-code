@@ -17,6 +17,33 @@ describe("acp errors", () => {
   })
 })
 
+describe("acp limit failures", () => {
+  test("hands the client the status, wait and gateway reset of a refused model call", () => {
+    const requestError = ACPError.toRequestError(
+      new ACPError.ServiceFailureError({
+        safeMessage: "Free limit reached",
+        service: "session",
+        errorName: "provider.rate-limit",
+        status: 429,
+        retryAfterMs: 6_008_000,
+        resetsAt: 1_796_000_000_000,
+        limitReason: "free_limit",
+        limitLane: "everyday",
+      }),
+    )
+
+    expect(requestError.data).toEqual({
+      service: "session",
+      errorName: "provider.rate-limit",
+      status: 429,
+      retryAfterMs: 6_008_000,
+      resetsAt: 1_796_000_000_000,
+      limitReason: "free_limit",
+      limitLane: "everyday",
+    })
+  })
+})
+
 describe("acp error boundary over the wire", () => {
   test.each<[string, (acp: Wire) => void, string[]]>([
     ["ends", (acp) => acp.server.closeEvents(), []],

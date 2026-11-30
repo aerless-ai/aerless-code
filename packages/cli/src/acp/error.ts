@@ -48,6 +48,15 @@ export class ServiceFailureError extends Schema.TaggedError<ServiceFailureError>
   safeMessage: Schema.String,
   service: Schema.optional(Schema.String),
   errorName: Schema.optional(Schema.String),
+  /** HTTP status of the refused model call. */
+  status: Schema.optional(Schema.Int),
+  /** How long the provider asked to wait, in milliseconds. */
+  retryAfterMs: Schema.optional(Schema.Int),
+  /** When a gateway allowance resets, in epoch milliseconds. */
+  resetsAt: Schema.optional(Schema.Int),
+  /** Why the gateway refused, and which plan lane it applies to. */
+  limitReason: Schema.optional(Schema.String),
+  limitLane: Schema.optional(Schema.String),
 }) {}
 
 export class ServerUnavailableError extends Schema.TaggedError<ServerUnavailableError>()(
@@ -121,6 +130,11 @@ export function toRequestError(error: Error): RequestError {
         {
           ...(error.service ? { service: error.service } : {}),
           ...(error.errorName ? { errorName: error.errorName } : {}),
+          ...(error.status === undefined ? {} : { status: error.status }),
+          ...(error.retryAfterMs === undefined ? {} : { retryAfterMs: error.retryAfterMs }),
+          ...(error.resetsAt === undefined ? {} : { resetsAt: error.resetsAt }),
+          ...(error.limitReason ? { limitReason: error.limitReason } : {}),
+          ...(error.limitLane ? { limitLane: error.limitLane } : {}),
         },
         error.safeMessage,
       )
