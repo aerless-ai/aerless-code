@@ -11,4 +11,10 @@ export const Error = Schema.Struct({
   response: Schema.Struct({ body: Schema.String }).pipe(optional),
   /** How long the provider asked to wait before trying again, counted from when the failure was recorded. */
   retryAfterMs: NonNegativeInt.pipe(optional),
+  /** Why a gateway refused, from its `x-aerless-reason` header, e.g. a spent quota or plan allowance. */
+  limitReason: Schema.String.pipe(optional),
+  /** The plan lane a gateway limit applies to, from `x-aerless-lane`. */
+  limitLane: Schema.String.pipe(optional),
+  /** When a gateway limit resets, in epoch milliseconds, from `x-aerless-resets-at`. */
+  limitResetsAt: NonNegativeInt.pipe(optional),
 }).annotate({ identifier: "Session.StructuredError" })
