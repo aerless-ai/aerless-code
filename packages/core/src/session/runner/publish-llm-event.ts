@@ -77,6 +77,7 @@ export interface StepRecord {
     readonly finish: Extract<LLMEvent, { type: "step-finish" }>["reason"]["normalized"]
     readonly rawFinish?: string
     readonly native?: SessionMessage.Native
+    readonly mode?: string
     readonly usage: Extract<LLMEvent, { type: "step-finish" }>["usage"]
   }
   readonly needsContinuation: boolean
@@ -553,6 +554,7 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
           finish: event.reason.normalized,
           rawFinish: event.reason.raw,
           native: native(event.providerMetadata),
+          mode: event.mode,
           usage: event.usage,
         }
         if (event.reason.normalized === "content-filter") {

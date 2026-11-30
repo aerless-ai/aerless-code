@@ -13,6 +13,7 @@ import {
   TransportError,
   InvalidProviderOutputError,
   InvalidRequestError,
+  ProviderInternalError,
   RateLimitError,
   UnknownProviderError,
   type UserMessage,
@@ -2097,9 +2098,7 @@ describe("SessionRunnerLLM", () => {
     expect(userTexts(last)).toEqual(["First", "Fourth"])
     expect(last.system.map((part) => part.text).join("\n")).not.toContain("Entered mode")
     // Clients still see every message; only the model context hides the stale update.
-    expect((yield* s.messages).filter((message) => message.type === "system")).toMatchObject([
-      { text: "Entered mode" },
-    ])
+    expect((yield* s.messages).filter((message) => message.type === "system")).toMatchObject([{ text: "Entered mode" }])
   })
 
   scenario("uses the selected model family prompt when the agent does not override it", function* (s) {
@@ -6425,9 +6424,22 @@ describe("SessionRunnerLLM", () => {
     expect(s.requests).toHaveLength(2)
   })
 
-  scenario("caps an excessive provider retry-after delay at fifteen minutes", function* (s) {
-    yield* s.admit("Retry capped rate limit")
+  scenario("gives up at once on a rate limit that asks for more than a minute", function* (s) {
+    yield* s.admit("Rate limit with a long wait")
     yield* s.llm.push(Stream.fail(rateLimited(3_600_000)))
+
+    const run = yield* s.resume.pipe(Effect.forkChild)
+    yield* Fiber.join(run).pipe(Effect.ignore)
+    expect(s.requests).toHaveLength(1)
+  })
+
+  scenario("caps an excessive provider retry-after delay at fifteen minutes", function* (s) {
+    yield* s.admit("Retry capped provider failure")
+    yield* s.llm.push(
+      Stream.fail(
+        new AIError({ reason: new ProviderInternalError({ message: "Overloaded", retryAfterMs: 3_600_000 }) }),
+      ),
+    )
     yield* s.llm.push(TestLLM.text("Recovered", "retry-cap-success"))
 
     const scheduled = yield* subscribeRetries(s)
