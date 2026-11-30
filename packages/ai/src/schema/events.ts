@@ -281,6 +281,8 @@ export const StepFinish = Schema.Struct({
   index: Schema.Number,
   reason: FinishReasonDetails,
   usage: Schema.optional(Usage),
+  /** The AERless mode (`code` or `supervisor`) that answered, from the gateway's `x-aerless-mode` response header. */
+  mode: Schema.optional(Schema.String),
   providerMetadata: Schema.optional(ProviderMetadata),
 }).annotate({ identifier: "LLM.Event.StepFinish" })
 export type StepFinish = Schema.Schema.Type<typeof StepFinish>

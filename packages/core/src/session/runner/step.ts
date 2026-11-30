@@ -308,6 +308,7 @@ export const make = Effect.gen(function* () {
               finish: record.finish.finish,
               rawFinish: record.finish.rawFinish,
               native: record.finish.native,
+              mode: record.finish.mode,
               ...usage,
               snapshot,
               files,

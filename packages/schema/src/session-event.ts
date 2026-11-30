@@ -377,6 +377,8 @@ export namespace Step {
       finish: FinishReason,
       rawFinish: Schema.String.pipe(optional),
       native: SessionMessage.Native.pipe(optional),
+      /** The AERless mode (`code` or `supervisor`) that answered this step, when the gateway says. */
+      mode: Schema.String.pipe(optional),
       cost: Money.USD,
       tokens: TokenUsage.Info,
       snapshot: Snapshot.ID.pipe(optional),

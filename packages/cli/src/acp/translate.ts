@@ -19,6 +19,7 @@ import {
 } from "./tool"
 
 const RetryMeta = "opencode/retry"
+const ModeMeta = "aerless/mode"
 const GoalMeta = "opencode/goal"
 const GoalChanged = `rpc.${Goal.Definition.id}.changed` as const
 const decodeGoalChanged = Schema.decodeUnknownOption(
@@ -279,7 +280,17 @@ function rootEvent(state: TurnState, event: OpenCodeEvent, ctx: TurnContext): Fo
     case "session.step.started":
       return sessionEvent({ ...state, stepError: undefined }, event, ctx, undefined)
     case "session.step.ended":
-      return { state: { ...recordStep(state, event.data.tokens), finish: event.data.finish }, outputs: [] }
+      return {
+        state: { ...recordStep(state, event.data.tokens), finish: event.data.finish },
+        // The AERless gateway's `x-aerless-mode`: which model answered this message.
+        outputs:
+          event.data.mode === undefined
+            ? []
+            : route(ctx, undefined, {
+                sessionUpdate: "session_info_update",
+                _meta: { [ModeMeta]: { messageId: event.data.assistantMessageID, mode: event.data.mode } },
+              }),
+      }
     case "session.step.failed": {
       const recorded = event.data.tokens ? recordStep(state, event.data.tokens) : state
       return { state: { ...recorded, stepError: event.data.error }, outputs: [] }
