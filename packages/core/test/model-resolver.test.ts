@@ -287,6 +287,22 @@ describe("ModelResolver", () => {
     }),
   )
 
+  it.effect("asks the AERless gateway to report the cost, only on the aerless provider", () =>
+    Effect.gen(function* () {
+      const ask = (providerID: string) =>
+        ModelResolver.fromCatalogModel(
+          model(Provider.aisdk("@ai-sdk/openai"), {
+            providerID: Provider.ID.make(providerID),
+            settings: { apiKey: "secret", baseURL: "https://openai.example/v1" },
+          }),
+        )
+      expect((yield* ask("aerless")).options).toMatchObject({
+        headers: { "x-aerless-include-cost": "1", "x-test": "header" },
+      })
+      expect(JSON.stringify((yield* ask("other")).options)).not.toContain("x-aerless-include-cost")
+    }),
+  )
+
   it.effect("keeps catalog apiKey credentials out of provider JSON", () =>
     Effect.gen(function* () {
       const resolved = yield* ModelResolver.fromCatalogModel(

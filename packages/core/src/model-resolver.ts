@@ -303,7 +303,8 @@ const loadCatalogPackage = Effect.fn("ModelResolver.loadCatalogPackage")(functio
     ...(credential ? Struct.omit(mapped, ["accessToken", "apiKey", "authToken"]) : mapped),
     ...(resolved.canonical === undefined ? {} : { provider: resolved.canonical }),
     ...nativeCredentialSettings(resolved, specifier, credential),
-    headers: resolved.headers,
+    // The AERless gateway reports what it charged (`usage.cost`, 0 on a plan or the free key) only when asked.
+    headers: resolved.providerID === "aerless" ? { "x-aerless-include-cost": "1", ...resolved.headers } : resolved.headers,
     body: resolved.body,
   }
   return { resolved, configured, module, settings }

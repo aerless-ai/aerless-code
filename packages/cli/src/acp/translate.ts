@@ -20,6 +20,7 @@ import {
 
 const RetryMeta = "opencode/retry"
 const ModeMeta = "aerless/mode"
+const CostMeta = "aerless/cost"
 const GoalMeta = "opencode/goal"
 const GoalChanged = `rpc.${Goal.Definition.id}.changed` as const
 const decodeGoalChanged = Schema.decodeUnknownOption(
@@ -67,6 +68,8 @@ export type TurnState = {
   readonly asks: ReadonlySet<string>
   readonly finish?: SessionMessage.Assistant["finish"]
   readonly usage?: { readonly turn: TokenUsage.Info; readonly last: TokenUsage.Info }
+  /** USD the AERless gateway charged to credit so far this turn; 0 on a plan or the free key. */
+  readonly cost?: number
   readonly stepError?: SessionError.Error
   readonly executionError?: SessionError.Error
 }
@@ -279,18 +282,29 @@ function rootEvent(state: TurnState, event: OpenCodeEvent, ctx: TurnContext): Fo
   switch (event.type) {
     case "session.step.started":
       return sessionEvent({ ...state, stepError: undefined }, event, ctx, undefined)
-    case "session.step.ended":
+    case "session.step.ended": {
+      // Only a gateway answer (it names a mode) says what it charged; a catalog price estimate is not billing.
+      const cost = (state.cost ?? 0) + (event.data.mode === undefined ? 0 : event.data.cost)
       return {
-        state: { ...recordStep(state, event.data.tokens), finish: event.data.finish },
-        // The AERless gateway's `x-aerless-mode`: which model answered this message.
-        outputs:
-          event.data.mode === undefined
+        state: { ...recordStep(state, event.data.tokens), finish: event.data.finish, cost },
+        outputs: [
+          // The AERless gateway's `x-aerless-mode`: which model answered this message.
+          ...(event.data.mode === undefined
             ? []
             : route(ctx, undefined, {
                 sessionUpdate: "session_info_update",
                 _meta: { [ModeMeta]: { messageId: event.data.assistantMessageID, mode: event.data.mode } },
-              }),
+              })),
+          // What the turn has cost so far, on the message just answered; the last message carries the turn's total.
+          ...(cost > 0
+            ? route(ctx, undefined, {
+                sessionUpdate: "session_info_update",
+                _meta: { [CostMeta]: { messageId: event.data.assistantMessageID, usd: cost } },
+              })
+            : []),
+        ],
       }
+    }
     case "session.step.failed": {
       const recorded = event.data.tokens ? recordStep(state, event.data.tokens) : state
       return { state: { ...recorded, stepError: event.data.error }, outputs: [] }
@@ -312,6 +326,9 @@ function rootEvent(state: TurnState, event: OpenCodeEvent, ctx: TurnContext): Fo
 
 function childEvent(state: TurnState, event: OpenCodeEvent, ctx: TurnContext, child: Child): Folded {
   switch (event.type) {
+    // A sub-agent's requests are charged to the same turn.
+    case "session.step.ended":
+      return { state: { ...state, cost: (state.cost ?? 0) + (event.data.mode === undefined ? 0 : event.data.cost) }, outputs: [] }
     case "session.execution.started":
       return {
         state: { ...state, openChildren: new Set(state.openChildren).add(child.id) },
