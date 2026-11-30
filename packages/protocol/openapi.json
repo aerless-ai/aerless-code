@@ -30842,6 +30842,9 @@
               "native": {
                 "$ref": "#/components/schemas/Session.Message.Native"
               },
+              "mode": {
+                "type": "string"
+              },
               "cost": {
                 "$ref": "#/components/schemas/Money.USD"
               },
