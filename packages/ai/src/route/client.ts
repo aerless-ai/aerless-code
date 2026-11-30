@@ -472,6 +472,11 @@ function makeFromTransport<Body, Prepared, Frame, Event, State>(
               }).pipe(
                 Stream.catchCause((cause) => Stream.fail(streamError(route, `Failed to read ${route} stream`, cause))),
                 requireTerminalEvent(route),
+                // A gateway that routes between models says which one answered, in a response header.
+                Stream.map((event) => {
+                  const mode = execution.http?.headers["x-aerless-mode"]
+                  return mode !== undefined && event.type === "step-finish" ? { ...event, mode } : event
+                }),
                 Stream.mapError(
                   (error) =>
                     new AIError({

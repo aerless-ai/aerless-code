@@ -1,6 +1,6 @@
 import type { PromptResponse } from "@agentclientprotocol/sdk"
 import { describe, expect, test } from "bun:test"
-import { createAcpFixture, initialize, newSession } from "./subprocess"
+import { completion, createAcpFixture, initialize, newSession } from "./subprocess"
 
 const limited = (retryAfter: string) =>
   new Response(JSON.stringify({ error: { message: "Too many requests on the free key." } }), {
@@ -63,5 +63,34 @@ describe("acp limit failures subprocess", () => {
 
     expect(response.error).toBeUndefined()
     expect(calls).toBeGreaterThan(1)
+  }, 60_000)
+})
+
+describe("acp gateway mode subprocess", () => {
+  test("tells the client which AERless mode answered, from the gateway's x-aerless-mode header", async () => {
+    await using fixture = await createAcpFixture({
+      respond: () =>
+        new Response(completion("done"), {
+          headers: { "content-type": "text/event-stream", "x-aerless-mode": "supervisor" },
+        }),
+    })
+    const acp = fixture.spawn()
+    await initialize(acp)
+    const { sessionId } = await newSession(acp, fixture.home)
+
+    const response = await acp.request<PromptResponse>(
+      "session/prompt",
+      { sessionId, prompt: [{ type: "text", text: "hello" }] },
+      30_000,
+    )
+    expect(response.error).toBeUndefined()
+
+    const message = await acp.waitForMessage((candidate) => {
+      const params: unknown = candidate.params
+      const update = typeof params === "object" && params !== null && "update" in params ? params.update : undefined
+      const meta = typeof update === "object" && update !== null && "_meta" in update ? update._meta : undefined
+      return typeof meta === "object" && meta !== null && "aerless/mode" in meta
+    }, "the answering mode")
+    expect(JSON.stringify(message.params)).toContain('"mode":"supervisor"')
   }, 60_000)
 })

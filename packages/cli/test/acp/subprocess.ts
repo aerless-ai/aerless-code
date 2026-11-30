@@ -371,7 +371,7 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string)
   ]).finally(() => clearTimeout(timer))
 }
 
-function completion(text: string) {
+export function completion(text: string) {
   const chunks = [
     { choices: [{ delta: { role: "assistant" }, finish_reason: null }], usage: null },
     { choices: [{ delta: { content: text }, finish_reason: null }], usage: null },
