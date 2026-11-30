@@ -144,6 +144,20 @@ function unreachable(reason: AIError["reason"]): SessionError.Error {
   }
 }
 
+// The AERless gateway names the allowance behind a refusal in these headers; the reset is in unix seconds.
+function gatewayLimit(reason: AIError["reason"]) {
+  const headers = reason.http?.headers
+  const limitReason = headers?.["x-aerless-reason"]
+  const limitLane = headers?.["x-aerless-lane"]
+  const resets = Number(headers?.["x-aerless-resets-at"])
+  const limitResetsAt = Number.isFinite(resets) && resets > 0 ? Math.round(resets < 1e11 ? resets * 1000 : resets) : undefined
+  return {
+    ...(limitReason ? { limitReason } : {}),
+    ...(limitLane ? { limitLane } : {}),
+    ...(limitResetsAt === undefined ? {} : { limitResetsAt }),
+  }
+}
+
 function providerError(type: string, reason: AIError["reason"]): SessionError.Error {
   const status = reason.http?.status
   const retryAfterMs = "retryAfterMs" in reason ? reason.retryAfterMs : undefined
@@ -153,6 +167,7 @@ function providerError(type: string, reason: AIError["reason"]): SessionError.Er
     ...(status === undefined ? {} : { status }),
     ...(reason.body === undefined ? {} : { response: { body: reason.body } }),
     ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+    ...gatewayLimit(reason),
   }
 }
 

@@ -19,6 +19,17 @@ const retryAfter = (input: Input) => {
   return undefined
 }
 
+/** A provider that asks for a longer wait is out of allowance, not busy: surface it with its reset instead of sitting through it. */
+export const LONG_WAIT_MS = Duration.toMillis("1 minute")
+
+const asksForLongWait = (input: Input) => {
+  const reason = input.cause.reason
+  return (
+    (reason._tag === "RateLimit" || reason._tag === "QuotaExceeded") &&
+    (input.cause.retryAfterMs ?? 0) > LONG_WAIT_MS
+  )
+}
+
 // Exponential from 2s capped at 10s per gap, for 10 retries: 2, 4, 8, then 10 × 7, about 84s of
 // waiting when every attempt fails (67–101s with jitter). `min` takes the faster schedule, so the
 // cap applies per gap; `max` with `recurs` bounds the count.
@@ -64,13 +75,18 @@ const unreachableSchedule = Schedule.max([
 // dead provider hold a call for most of an hour. Cap those attempts well below it.
 const MAX_TIMEOUT_RETRIES = 3
 
+// A refused connection will not clear itself in seconds: after a couple of quick retries the caller should say so.
+const MAX_REFUSED_RETRIES = 2
+
 export const policy = Effect.gen(function* () {
   const step = yield* Schedule.toStep(schedule)
   const unreachable = yield* Schedule.toStep(unreachableSchedule)
   let attempt = 1
   let timeouts = 0
+  let refused = 0
   return (input: Input) =>
     Effect.gen(function* () {
+      if (asksForLongWait(input)) return undefined
       const now = yield* Clock.currentTimeMillis
       // Unreachable failures don't spend the general allowance, so a flaky link that also drops streams keeps it.
       const next = yield* (input.retry && isUnreachable(input.cause) ? unreachable : step)(now, input).pipe(
@@ -80,10 +96,11 @@ export const policy = Effect.gen(function* () {
       const [, duration] = next
       attempt++
       if (input.cause.reason._tag === "Transport" && input.cause.reason.code === "Timeout") timeouts++
+      if (input.cause.reason._tag === "Transport" && input.cause.reason.code === "ECONNREFUSED") refused++
       return {
         attempt,
         delay: Math.ceil(Duration.toMillis(duration)),
-        retry: input.retry && timeouts <= MAX_TIMEOUT_RETRIES,
+        retry: input.retry && timeouts <= MAX_TIMEOUT_RETRIES && refused <= MAX_REFUSED_RETRIES,
       }
     })
 })
