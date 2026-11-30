@@ -27,6 +27,28 @@ import { SessionRunnerRetry } from "@opencode/core/session/runner/retry"
 const llm = (reason: AIError["reason"]) => new AIError({ reason })
 
 describe("toSessionError", () => {
+  test("carries the gateway's reason, lane and reset from its response headers", () => {
+    const http = {
+      url: "https://gateway.test/v1/chat/completions",
+      status: 429,
+      headers: {
+        "retry-after": "6008",
+        "x-aerless-reason": "free_limit",
+        "x-aerless-lane": "everyday",
+        "x-aerless-resets-at": "1796000000",
+      },
+    }
+    expect(toSessionError(llm(new RateLimitError({ message: "Free limit", http, retryAfterMs: 6_008_000 })))).toEqual({
+      type: "provider.rate-limit",
+      message: "Free limit",
+      status: 429,
+      retryAfterMs: 6_008_000,
+      limitReason: "free_limit",
+      limitLane: "everyday",
+      limitResetsAt: 1_796_000_000_000,
+    })
+  })
+
   test("maps every AI error reason to the open wire type", () => {
     expect(toSessionError(llm(new RateLimitError({ message: "rate", retryAfterMs: 123 })))).toEqual({
       type: "provider.rate-limit",
