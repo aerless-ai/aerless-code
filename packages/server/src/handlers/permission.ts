@@ -6,10 +6,6 @@ import { Session } from "@opencode/core/session"
 import { Effect } from "effect"
 import { HttpApiBuilder, HttpApiSchema } from "effect/http-api"
 import { Api } from "../api"
-import { requireControl } from "../control-request"
-import { SessionControl } from "@opencode/core/session/control"
-import { Bus } from "@opencode/core/bus"
-import { Database } from "@opencode/core/database/database"
 import { ConflictError, PermissionNotFoundError, PermissionSavedNotFoundError } from "@opencode/protocol/errors"
 import { locationErrors, response, sessionInfo } from "../location"
 import { missingSession } from "./session-error"
@@ -22,7 +18,6 @@ export const PermissionHandler = HttpApiBuilder.group(Api, "server.permission", 
   Effect.gen(function* () {
     const instances = yield* Instance.Service
     const sessions = yield* Session.Service
-    const control = SessionControl.make((yield* Database.Service).db, yield* Bus.Service)
     const requireOwnedRequest = Effect.fnUntraced(function* (
       sessionID: Permission.Request["sessionID"],
       requestID: Permission.ID,
@@ -81,7 +76,6 @@ export const PermissionHandler = HttpApiBuilder.group(Api, "server.permission", 
       .handle(
         "session.permission.reply",
         Effect.fn(function* (ctx) {
-          yield* requireControl(control, ctx.params.sessionID)
           const owned = yield* requireOwnedRequest(ctx.params.sessionID, ctx.params.requestID)
           yield* owned.permission
             .reply({ requestID: ctx.params.requestID, reply: ctx.payload.decision, message: ctx.payload.message })

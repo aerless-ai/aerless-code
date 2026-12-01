@@ -4,13 +4,17 @@ export { setDeviceId, setControlGeneration } from "@/runtime/server/device"
 import { setControlGeneration } from "@/runtime/server/device"
 
 export type ControlState = {
-  /** The role this device paired with. */
+  /** The role this device paired with. Until the server answers, it is treated as view-only. */
   role: "controller" | "viewer"
   /** The device holding control, when it is not this one. */
   controller?: string
   generation: number
   loading: boolean
   error?: string
+}
+
+export type ControlEvent = {
+  readonly data: { readonly sessionID?: string; readonly action?: string; readonly controllerID?: string }
 }
 
 export type ControlApi = {
@@ -24,17 +28,8 @@ export type ControlApi = {
       role?: "controller" | "viewer"
       clientID?: string
     }>
-    claim(
-      input: { sessionID: string },
-      options?: { signal?: AbortSignal },
-    ): Promise<{ generation: number; token?: string }>
-    takeover(
-      input: { sessionID: string },
-      options?: { signal?: AbortSignal },
-    ): Promise<{
-      generation: number
-      token?: string
-    }>
+    claim(input: { sessionID: string }, options?: { signal?: AbortSignal }): Promise<{ generation: number }>
+    takeover(input: { sessionID: string }, options?: { signal?: AbortSignal }): Promise<{ generation: number }>
     release(input: { sessionID: string }, options?: { signal?: AbortSignal }): Promise<void>
   }
 }
@@ -42,26 +37,26 @@ export type ControlApi = {
 const HEARTBEAT_MS = 10_000
 
 /**
- * This device's control of one session: it claims the lease when free, renews it every ten seconds, and reports when
- * another device holds it. `onToken` receives a controller token after a takeover so the connection can use it.
+ * This device's control of one session. A controller claims a free lease and renews it every ten seconds; a viewer
+ * only reads the status and is never writable. `events` reports `session.control` so a takeover takes effect at once.
  */
 export function createSessionControl(input: {
   sessionID: Accessor<string | undefined>
   api: () => ControlApi
-  onToken?: (token: string) => void
+  events?: { on(type: string, handler: (event: ControlEvent) => void): VoidFunction }
 }) {
-  const [state, setState] = createSignal<ControlState>({ role: "controller", generation: 0, loading: true })
+  // A status failure leaves this view-only: the app never guesses that it may write.
+  const [state, setState] = createSignal<ControlState>({ role: "viewer", generation: 0, loading: true })
   let stopped = false
   let timer: ReturnType<typeof setInterval> | undefined
 
-  const adopt = (result: { generation: number; token?: string }) => {
-    setControlGeneration(result.generation)
-    if (result.token) input.onToken?.(result.token)
-  }
-
-  const status = async (sessionID: string) => {
-    const current = await input.api().control.status({ sessionID })
-    const role = current.role ?? "controller"
+  const apply = (current: {
+    controller?: string
+    generation: number
+    role?: "controller" | "viewer"
+    clientID?: string
+  }) => {
+    const role = current.role ?? "viewer"
     setControlGeneration(current.generation)
     setState({
       role,
@@ -72,9 +67,12 @@ export function createSessionControl(input: {
     return current
   }
 
+  const status = async (sessionID: string) => apply(await input.api().control.status({ sessionID }))
+
   const claim = async (sessionID: string) => {
     try {
-      adopt(await input.api().control.claim({ sessionID }))
+      const lease = await input.api().control.claim({ sessionID })
+      setControlGeneration(lease.generation)
       setState((previous) => ({ ...previous, controller: undefined, loading: false, error: undefined }))
     } catch {
       await status(sessionID).catch(() => undefined)
@@ -83,10 +81,12 @@ export function createSessionControl(input: {
 
   const takeControl = async () => {
     const sessionID = input.sessionID()
-    if (!sessionID) return
+    // Only a controller token may take over; a viewer must pair again as a controller.
+    if (!sessionID || state().role !== "controller") return
     try {
-      adopt(await input.api().control.takeover({ sessionID }))
-      setState((previous) => ({ ...previous, role: "controller", controller: undefined, error: undefined }))
+      const lease = await input.api().control.takeover({ sessionID })
+      setControlGeneration(lease.generation)
+      setState((previous) => ({ ...previous, controller: undefined, error: undefined }))
     } catch (error) {
       setState((previous) => ({
         ...previous,
@@ -95,19 +95,24 @@ export function createSessionControl(input: {
     }
   }
 
-  const heartbeat = async (sessionID: string) => {
-    const current = await input.api().control.status({ sessionID })
-    if (current.controller && current.controller !== current.clientID) {
-      setControlGeneration(0)
-      setState({
-        role: current.role ?? "controller",
-        controller: current.controller,
-        generation: current.generation,
-        loading: false,
-      })
-      return
+  const refresh = async (sessionID: string) => {
+    try {
+      const current = await status(sessionID)
+      // The first controller to open a free session claims it; a viewer never does.
+      if (current.role === "controller" && !current.controller) await claim(sessionID)
+    } catch (error) {
+      setState({ role: "viewer", generation: 0, loading: false, error: String(error) })
     }
-    await claim(sessionID)
+  }
+
+  const heartbeat = async (sessionID: string) => {
+    const current = state()
+    if (current.role !== "controller") return void (await status(sessionID).catch(() => undefined))
+    try {
+      await claim(sessionID)
+    } catch {
+      await status(sessionID).catch(() => undefined)
+    }
   }
 
   createEffect(() => {
@@ -115,16 +120,22 @@ export function createSessionControl(input: {
     clearInterval(timer)
     if (!sessionID) return
     stopped = false
-    void status(sessionID).then(
-      (current) => {
-        // The first device to open a free session controls it; a session another device holds stays view-only.
-        if ((current.role ?? "controller") === "controller" && !current.controller) return claim(sessionID)
-      },
-      (error) => setState((previous) => ({ ...previous, loading: false, error: String(error) })),
-    )
+    void refresh(sessionID)
     timer = setInterval(() => {
       if (!stopped) void heartbeat(sessionID).catch(() => undefined)
     }, HEARTBEAT_MS)
+  })
+
+  // A takeover by another device, or a release, changes this screen without waiting for the next poll.
+  createEffect(() => {
+    const sessionID = input.sessionID()
+    const events = input.events
+    if (!sessionID || !events) return
+    const stop = events.on("session.control", (event) => {
+      if (event.data?.sessionID !== sessionID) return
+      void refresh(sessionID)
+    })
+    onCleanup(stop)
   })
 
   onCleanup(() => {
@@ -141,7 +152,12 @@ export function createSessionControl(input: {
   return {
     state,
     /** True when this device may send prompts or approvals. */
-    writable: () => state().role === "controller" && !state().controller && !state().loading,
+    writable: () =>
+      state().role === "controller" &&
+      !state().controller &&
+      !state().loading &&
+      !state().error &&
+      state().generation > 0,
     takeControl,
   }
 }

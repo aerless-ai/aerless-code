@@ -45,7 +45,7 @@ export interface Interface {
   readonly status: (sessionID: string) => Effect.Effect<Status>
   readonly join: (sessionID: string, clientID: string, role: Role) => Effect.Effect<Device, Conflict>
   readonly claim: (sessionID: string, clientID: string) => Effect.Effect<Device, Conflict>
-  readonly heartbeat: (sessionID: string, clientID: string, role: Role) => Effect.Effect<Device, Conflict>
+  readonly heartbeat: (sessionID: string, clientID: string) => Effect.Effect<Device, Conflict>
   readonly takeover: (sessionID: string, clientID: string) => Effect.Effect<Device, Conflict>
   readonly release: (sessionID: string, clientID: string) => Effect.Effect<void>
   readonly check: (sessionID: string, clientID: string, generation: number) => Effect.Effect<Device, Forbidden | Stale>
@@ -111,47 +111,83 @@ export function make(db: Database.Interface["db"], bus: Bus.Interface): Interfac
       .run()
       .pipe(Effect.orDie)
 
+  // One IMMEDIATE transaction per decision, so concurrent claims serialize and the device count cannot be exceeded.
+  const transact = <A, E>(effect: Effect.Effect<A, E>) =>
+    db
+      .transaction(() => effect, { behavior: "immediate" })
+      // A storage failure is a defect; a lease conflict is the caller's answer.
+      .pipe(Effect.catchTag("SqlError", (error) => Effect.die(error)))
+
+  const decide = <A, E>(
+    sessionID: string,
+    body: (current: ReadonlyArray<typeof SessionControlTable.$inferSelect>) => Effect.Effect<A, E>,
+  ) =>
+    transact(
+      Effect.gen(function* () {
+        yield* prune(sessionID)
+        return yield* body(yield* rows(sessionID))
+      }),
+    )
+
   const join = Effect.fn("SessionControl.join")(function* (sessionID: string, clientID: string, role: Role) {
-    yield* prune(sessionID)
-    const current = yield* rows(sessionID)
-    const existing = current.find((row) => row.client_id === clientID)
-    if (!existing && current.length >= MAX_DEVICES)
-      return yield* new Conflict({
-        message: `This session already has ${MAX_DEVICES} devices. Disconnect one before pairing another.`,
-      })
-    const generation = existing?.generation ?? current.reduce((max, row) => Math.max(max, row.generation), 0)
-    yield* upsert(sessionID, clientID, role, generation)
-    return { clientID, role, generation, expiresAt: now() + LEASE_MS }
+    const device = yield* decide(sessionID, (current) => {
+      const existing = current.find((row) => row.client_id === clientID)
+      if (!existing && current.length >= MAX_DEVICES)
+        return Effect.fail(
+          new Conflict({
+            message: `This session already has ${MAX_DEVICES} devices. Disconnect one before pairing another.`,
+          }),
+        )
+      const generation = existing?.generation ?? current.reduce((max, row) => Math.max(max, row.generation), 0)
+      return upsert(sessionID, clientID, role, generation).pipe(
+        Effect.as({ clientID, role, generation, expiresAt: now() + LEASE_MS }),
+      )
+    })
+    return device
   })
 
   const claim = Effect.fn("SessionControl.claim")(function* (sessionID: string, clientID: string) {
-    yield* prune(sessionID)
-    const current = yield* rows(sessionID)
-    const controller = current.find((row) => row.role === "controller")
-    if (controller && controller.client_id !== clientID)
-      return yield* new Conflict({ message: `${controller.client_id} is in control of this session` })
-    const generation = Math.max(0, ...current.map((row) => row.generation)) || 1
-    yield* upsert(sessionID, clientID, "controller", generation)
-    const device = { clientID, role: "controller" as const, generation, expiresAt: now() + LEASE_MS }
+    const device = yield* decide(sessionID, (current) => {
+      const controller = current.find((row) => row.role === "controller")
+      if (controller && controller.client_id !== clientID)
+        return Effect.fail(new Conflict({ message: `${controller.client_id} is in control of this session` }))
+      const existing = current.find((row) => row.client_id === clientID)
+      if (!existing && current.length >= MAX_DEVICES)
+        return Effect.fail(
+          new Conflict({ message: `This session already has ${MAX_DEVICES} devices. Disconnect one first.` }),
+        )
+      const generation = existing?.generation ?? Math.max(1, ...current.map((row) => row.generation))
+      return upsert(sessionID, clientID, "controller", generation).pipe(
+        Effect.as({ clientID, role: "controller" as const, generation, expiresAt: now() + LEASE_MS }),
+      )
+    })
     yield* publish(sessionID, "claim", device)
     return device
   })
 
   const takeover = Effect.fn("SessionControl.takeover")(function* (sessionID: string, clientID: string) {
-    yield* prune(sessionID)
-    const current = yield* rows(sessionID)
-    const generation = Math.max(0, ...current.map((row) => row.generation)) + 1
-    // The previous controller becomes a viewer, keeping its seat at the four-device cap.
-    yield* db
-      .update(SessionControlTable)
-      .set({ role: "viewer", time_updated: now() })
-      .where(
-        and(eq(SessionControlTable.session_id, sessionID as SessionID), eq(SessionControlTable.role, "controller")),
-      )
-      .run()
-      .pipe(Effect.orDie)
-    yield* upsert(sessionID, clientID, "controller", generation)
-    const device = { clientID, role: "controller" as const, generation, expiresAt: now() + LEASE_MS }
+    const device = yield* decide(sessionID, (current) => {
+      const existing = current.find((row) => row.client_id === clientID)
+      // Taking over must never add a fifth row; a new device needs a free seat.
+      if (!existing && current.length >= MAX_DEVICES)
+        return Effect.fail(
+          new Conflict({ message: `This session already has ${MAX_DEVICES} devices. Disconnect one first.` }),
+        )
+      const generation = Math.max(0, ...current.map((row) => row.generation)) + 1
+      // The previous controller keeps its row as a viewer, so the device count is unchanged.
+      return db
+        .update(SessionControlTable)
+        .set({ role: "viewer", time_updated: now() })
+        .where(
+          and(eq(SessionControlTable.session_id, sessionID as SessionID), eq(SessionControlTable.role, "controller")),
+        )
+        .run()
+        .pipe(
+          Effect.orDie,
+          Effect.andThen(upsert(sessionID, clientID, "controller", generation)),
+          Effect.as({ clientID, role: "controller" as const, generation, expiresAt: now() + LEASE_MS }),
+        )
+    })
     yield* publish(sessionID, "takeover", device)
     return device
   })
@@ -174,8 +210,8 @@ export function make(db: Database.Interface["db"], bus: Bus.Interface): Interfac
     }),
     join,
     claim,
-    heartbeat: Effect.fn("SessionControl.heartbeat")(function* (sessionID, clientID, role) {
-      return yield* join(sessionID, clientID, role)
+    heartbeat: Effect.fn("SessionControl.heartbeat")(function* (sessionID, clientID) {
+      return yield* claim(sessionID, clientID)
     }),
     takeover,
     release: Effect.fn("SessionControl.release")(function* (sessionID, clientID) {

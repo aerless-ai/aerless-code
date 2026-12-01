@@ -148,7 +148,7 @@ export type FormValue = string | number | "Infinity" | "-Infinity" | "NaN" | boo
 
 export type SessionControlRole = "controller" | "viewer"
 
-export type SessionControlLease = { generation: number; expiresAt: number; token?: string | undefined }
+export type SessionControlLease = { generation: number; expiresAt: number }
 
 export type SessionStatsToolTotals = { calls: number; succeeded: number; failed: number; unfinished: number }
 
