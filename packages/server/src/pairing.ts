@@ -49,11 +49,14 @@ const layer = Layer.effect(
         yield* Cache.set(cache, code, grant)
         return { code, expires_in: Duration.toSeconds(TTL), ...grant }
       }),
+      // One atomic check-and-remove: two devices redeeming the same link cannot both get a token.
       consume: Effect.fn("ServerPairing.consume")(function* (code) {
-        const grant = yield* Cache.get(cache, code)
-        if (grant === undefined) return
-        yield* Cache.invalidate(cache, code)
-        return grant
+        let grant: Grant | undefined
+        const removed = yield* Cache.invalidateWhen(cache, code, (value) => {
+          grant = value
+          return true
+        })
+        return removed ? grant : undefined
       }),
     })
   }),

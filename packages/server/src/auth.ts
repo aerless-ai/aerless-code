@@ -34,19 +34,6 @@ export class Config extends Context.Service<Config, Info>()("@opencode/ServerAut
   }
 }
 
-// The server has one auth config for its lifetime, and route handlers need it for token issuance and for telling the
-// local password apart. Holding it here keeps those handlers free of a Config requirement that would otherwise leak
-// into every embedder's layer types as an HttpRouter request.
-let current: Info | undefined
-
-export function use(config: Info) {
-  current = config
-}
-
-export function info(): Info {
-  return current ?? { password: Option.none(), username: "opencode" }
-}
-
 export function required(config: Info) {
   return Option.isSome(config.password) && config.password.value !== ""
 }

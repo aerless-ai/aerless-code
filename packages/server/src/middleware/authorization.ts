@@ -7,6 +7,9 @@ import { PERSISTENT_PTY_CONNECT_PATH } from "@opencode/protocol/groups/persisten
 import { MCP_CLIENT_PATH } from "@opencode/protocol/groups/mcp"
 import { isWebSocketUpgrade, MACHINE_LINK_PATH } from "@opencode/protocol/groups/machine"
 import { PAIRING_CONNECT_PATH } from "@opencode/protocol/groups/server"
+import { Bus } from "@opencode/core/bus"
+import { Database } from "@opencode/core/database/database"
+import { SessionControl } from "@opencode/core/session/control"
 import { Effect, Layer, Option, Redacted } from "effect"
 import { Base64 } from "effect/encoding"
 import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
@@ -22,6 +25,18 @@ export type Identity = {
   readonly deviceId: string | undefined
   /** The server password itself, rather than a pairing session token. */
   readonly local: boolean
+}
+
+export type RequestAuth = {
+  readonly config: ServerAuth.Info
+  readonly identity: Identity | undefined
+}
+
+// Request-scoped, never module-scoped: two servers embedded in one process must not see each other's auth config.
+const requestAuth = new WeakMap<HttpServerRequest.HttpServerRequest, RequestAuth>()
+
+export function authFor(request: HttpServerRequest.HttpServerRequest): RequestAuth | undefined {
+  return requestAuth.get(request)
 }
 
 function emptyCredential() {
@@ -106,53 +121,79 @@ export function authorizedRequest(request: HttpServerRequest.HttpServerRequest, 
   return identityFromRequest(request, config).pipe(Effect.map((identity) => identity !== undefined))
 }
 
-// Everything a viewer may read to render the conversation. Sensitive routes are denied below even when they are GETs.
+// Everything a viewer may read to render the conversation, matched against the route template rather than the raw
+// path. Sensitive routes are denied below even when they are GETs. There is no general filesystem route: a viewer
+// reads file content only through the session's own diff and message payloads.
 const VIEWER_GET = [
   /^\/api\/info$/,
   /^\/api\/event$/,
   /^\/api\/session$/,
   /^\/api\/session\/active$/,
-  /^\/api\/session\/[^/]+$/,
-  /^\/api\/session\/[^/]+\/(context|diff|export|log)$/,
-  /^\/api\/session\/[^/]+\/inbox$/,
-  /^\/api\/session\/[^/]+\/message\/[^/]+$/,
-  /^\/api\/session\/[^/]+\/form$/,
-  /^\/api\/session\/[^/]+\/form\/[^/]+$/,
-  /^\/api\/session\/[^/]+\/permission$/,
-  /^\/api\/session\/[^/]+\/permission\/[^/]+$/,
+  /^\/api\/session\/:sessionID$/,
+  /^\/api\/session\/:sessionID\/(context|diff|inbox)$/,
+  /^\/api\/session\/:sessionID\/control$/,
+  /^\/api\/session\/:sessionID\/message\/:messageID$/,
+  /^\/api\/session\/:sessionID\/form(\/:formID)?$/,
+  /^\/api\/session\/:sessionID\/permission(\/:requestID)?$/,
+  /^\/api\/experimental\/session\/:sessionID\/(export|log)$/,
   /^\/api\/project$/,
   /^\/api\/location$/,
   /^\/api\/vcs(\/.*)?$/,
-  /^\/api\/fs\/(read|list|find)(\/.*)?$/,
 ]
 
 const VIEWER_SENSITIVE =
-  /^\/api\/(credential|integration|plugin|mcp|config|global|pty|shell)(\/|$)|^\/api\/(experimental\/)?fs\/(write|remove|move)(\/|$)/
+  /^\/api\/(credential|integration|plugin|mcp|config|global|pty|shell|fs)(\/|$)|^\/api\/experimental\/fs(\/|$)/
 
-// Control handshakes are how a viewer becomes the controller; the response upgrades its token to controller.
-const VIEWER_CONTROL = /^\/api\/session\/[^/]+\/control(\/(claim|heartbeat|release|takeover))?$/
+// Control changes are controller-only. A viewer never claims, heartbeats, releases or takes over: it pairs again as a
+// controller when it needs to drive the session. GET /control is a read.
+const CONTROL_MUTATION = /^\/api\/session\/:sessionID\/control\/(claim|heartbeat|release|takeover)$/
 
-export function viewerAllowed(method: string, pathname: string) {
-  if (VIEWER_SENSITIVE.test(pathname)) return false
-  if (VIEWER_CONTROL.test(pathname)) return method === "GET" || method === "POST"
+export function viewerAllowed(method: string, routePath: string) {
+  if (VIEWER_SENSITIVE.test(routePath)) return false
+  if (CONTROL_MUTATION.test(routePath)) return false
   if (method !== "GET") return false
-  return VIEWER_GET.some((pattern) => pattern.test(pathname))
+  return VIEWER_GET.some((pattern) => pattern.test(routePath))
+}
+
+// Non-GET session routes that need the controller lease. Session creation and the viewed marker belong to no existing
+// session, and the control routes enforce their own rules.
+export const CONTROL_EXEMPT: ReadonlySet<string> = new Set([
+  "/api/session",
+  "/api/session/:sessionID/view",
+  "/api/session/:sessionID/control",
+  "/api/session/:sessionID/control/claim",
+  "/api/session/:sessionID/control/heartbeat",
+  "/api/session/:sessionID/control/release",
+  "/api/session/:sessionID/control/takeover",
+  "/api/experimental/session/import",
+  "/api/experimental/session/:sessionID/wait",
+])
+
+export function requiresControl(method: string, routePath: string) {
+  if (method === "GET") return false
+  const sessionScoped = routePath.startsWith("/api/session/") || routePath.startsWith("/api/experimental/session/")
+  return sessionScoped && !CONTROL_EXEMPT.has(routePath)
+}
+
+function sessionIDOf(route: { readonly params: Readonly<Record<string, string | undefined>> }) {
+  return route.params.sessionID
 }
 
 export const authorizationLayer = Layer.effect(
   Authorization,
   Effect.gen(function* () {
     const config = yield* ServerAuth.Config
-    ServerAuth.use(config)
-    if (!ServerAuth.required(config)) return Authorization.of((effect) => effect)
+    const control = SessionControl.make((yield* Database.Service).db, yield* Bus.Service)
+    const required = ServerAuth.required(config)
+
     return Authorization.of((effect) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest
         const route = yield* HttpRouter.RouteContext
+        const url = new URL(request.url, "http://localhost")
         // Ticketed PTY and client MCP connects (browsers cannot set headers on WebSocket upgrades) and pairing links
         // skip credential checks here; their handlers consume and validate the ticket or code. Use the
         // route selected by Effect so authorization and dispatch cannot disagree about the request path.
-        const url = new URL(request.url, "http://localhost")
         if (
           ((route.route.path === PTY_CONNECT_PATH ||
             route.route.path === PERSISTENT_PTY_CONNECT_PATH ||
@@ -167,17 +208,43 @@ export const authorizationLayer = Layer.effect(
         // request to the route is checked like the rest, and with machines off the handler answers the upgrade as an
         // unknown route.
         if (route.route.path === MACHINE_LINK_PATH && isWebSocketUpgrade(request)) return yield* effect
-        const identity = yield* identityFromRequest(request, config)
-        if (identity) {
-          if (identity.role === "viewer" && !viewerAllowed(request.method, url.pathname))
-            return yield* new UnauthorizedError({ message: "This device is paired as view-only" })
+
+        if (!required) {
+          requestAuth.set(request, { config, identity: { role: "controller", deviceId: undefined, local: true } })
           return yield* effect
         }
-        if (challengeRequest(request))
-          yield* HttpEffect.appendPreResponseHandler((_request, response) =>
-            Effect.succeed(HttpServerResponse.setHeader(response, "www-authenticate", WWW_AUTHENTICATE)),
+
+        const identity = yield* identityFromRequest(request, config)
+        if (!identity) {
+          if (challengeRequest(request))
+            yield* HttpEffect.appendPreResponseHandler((_request, response) =>
+              Effect.succeed(HttpServerResponse.setHeader(response, "www-authenticate", WWW_AUTHENTICATE)),
+            )
+          return yield* new UnauthorizedError({ message: UNAUTHORIZED_MESSAGE })
+        }
+        requestAuth.set(request, { config, identity })
+
+        const routePath = route.route.path
+        if (identity.role === "viewer" && !viewerAllowed(request.method, routePath))
+          return yield* new UnauthorizedError({ message: "This device is paired as view-only" })
+
+        // The local password and tokens from before roles existed carry no device id; they keep working as before.
+        if (requiresControl(request.method, routePath) && identity.role === "controller" && identity.deviceId) {
+          const generation = Number(request.headers[CONTROL_GENERATION_HEADER])
+          const sessionID = sessionIDOf(route)
+          if (!sessionID) return yield* new UnauthorizedError({ message: "A session is required to change this" })
+          yield* control.check(sessionID, identity.deviceId, Number.isSafeInteger(generation) ? generation : 0).pipe(
+            Effect.catchTag(
+              "SessionControl.Forbidden",
+              () => new UnauthorizedError({ message: "This device does not hold control of the session" }),
+            ),
+            Effect.catchTag(
+              "SessionControl.Stale",
+              () => new UnauthorizedError({ message: "The session control generation is stale" }),
+            ),
           )
-        return yield* new UnauthorizedError({ message: UNAUTHORIZED_MESSAGE })
+        }
+        return yield* effect
       }),
     )
   }),

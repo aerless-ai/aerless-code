@@ -51,7 +51,6 @@ import { useServer } from "@/runtime/server/current"
 import { reviewGlyphFill, SessionReviewToggle } from "./header/session-header-actions"
 import { createTimelineCache } from "./timeline/cache"
 import { createSessionControl, type ControlApi } from "./control"
-import { useServers } from "@/runtime/server/registry"
 import { createPanelMotion, holdLandingWidth, panelOpacity, setPanelResizing } from "@/shell/panel-motion"
 
 export function SessionScreenView(props: { session: SessionModel }) {
@@ -236,14 +235,11 @@ function SessionScreenContent(props: {
 
   const cachedViews = createMemo(() => store.mobileCached.flatMap((key) => mobile.find(key) ?? []))
 
-  const servers = useServers()
   const control = createSessionControl({
     sessionID: () => session.identity.params.id,
     api: () => server.ctx.sdk.api as unknown as ControlApi,
-    // A takeover of a view-only device upgrades it to a controller token.
-    onToken: (token) => {
-      if (server.conn.type !== "http") return
-      servers.add({ type: "http", http: { url: server.conn.http.url, password: token } })
+    events: server.ctx.sdk.event as unknown as {
+      on(type: string, handler: (event: { data: { sessionID?: string } }) => void): VoidFunction
     },
   })
 
@@ -479,11 +475,23 @@ function SessionScreenContent(props: {
           class="flex items-center justify-between gap-3 rounded-[10px] border border-v2-border-border-base bg-v2-background-bg-base px-4 py-3"
         >
           <span class="text-13-regular text-v2-text-text-muted">
-            View only · {control.state().controller ?? "Another device"} is in control
+            <Show
+              when={control.state().role === "controller"}
+              fallback={
+                <>
+                  View only · {control.state().controller ?? "Another device"} is in control. Pair again as a controller
+                  to take control.
+                </>
+              }
+            >
+              View only · {control.state().controller ?? "Another device"} is in control
+            </Show>
           </span>
-          <Button variant="neutral" size="normal" onClick={() => void control.takeControl()}>
-            Take control
-          </Button>
+          <Show when={control.state().role === "controller"}>
+            <Button variant="neutral" size="normal" onClick={() => void control.takeControl()}>
+              Take control
+            </Button>
+          </Show>
         </div>
       </Show>
       <div class="relative z-[70] flex h-0 shrink-0 flex-col justify-end">

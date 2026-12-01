@@ -132,8 +132,6 @@ export const SessionControlStatus = Schema.Struct({
 export const SessionControlLease = Schema.Struct({
   generation: Schema.Int,
   expiresAt: Schema.Number,
-  /** A controller token for a viewer that claimed or took over control. */
-  token: Schema.optional(Schema.String),
 }).annotate({ identifier: "Session.Control.Lease" })
 
 export const SessionsQuery = Schema.Struct({

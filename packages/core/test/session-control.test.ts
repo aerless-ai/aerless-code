@@ -57,4 +57,46 @@ describe("session control", () => {
     expect(error._tag).toBe("SessionControl.Conflict")
     expect(error.message).toContain("4 devices")
   })
+
+  test("a takeover by a new device never creates a fifth row", async () => {
+    const sessionID = "ses_control_takeover_cap"
+    const result = await run(
+      sessionID,
+      Effect.gen(function* () {
+        const control = SessionControl.make((yield* Database.Service).db, yield* Bus.Service)
+        yield* control.join(sessionID, "viewer-1", "viewer")
+        yield* control.join(sessionID, "viewer-2", "viewer")
+        yield* control.join(sessionID, "viewer-3", "viewer")
+        yield* control.claim(sessionID, "client-a")
+        const conflict = yield* control.takeover(sessionID, "client-new").pipe(Effect.flip)
+        const status = yield* control.status(sessionID)
+        return { conflict, status }
+      }),
+    )
+
+    expect(result.conflict._tag).toBe("SessionControl.Conflict")
+    expect(result.status.devices).toHaveLength(4)
+    expect(result.status.controller?.clientID).toBe("client-a")
+  })
+
+  test("concurrent claims give exactly one controller and one conflict", async () => {
+    const sessionID = "ses_control_concurrent"
+    const result = await run(
+      sessionID,
+      Effect.gen(function* () {
+        const control = SessionControl.make((yield* Database.Service).db, yield* Bus.Service)
+        const outcomes = yield* Effect.all(
+          [
+            control.claim(sessionID, "client-a").pipe(Effect.exit),
+            control.claim(sessionID, "client-b").pipe(Effect.exit),
+          ],
+          { concurrency: "unbounded" },
+        )
+        return outcomes.map((outcome) => outcome._tag)
+      }),
+    )
+
+    expect(result.filter((tag) => tag === "Success")).toHaveLength(1)
+    expect(result.filter((tag) => tag === "Failure")).toHaveLength(1)
+  })
 })

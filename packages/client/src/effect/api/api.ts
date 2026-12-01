@@ -476,21 +476,13 @@ export type SessionControlStatusOperation<E = never> = (
 ) => Effect.Effect<SessionControlStatusOutput, E>
 
 export type SessionControlClaimInput = { readonly sessionID: Session.ID }
-export type SessionControlClaimOutput = {
-  readonly generation: number
-  readonly expiresAt: number
-  readonly token?: string | undefined
-}
+export type SessionControlClaimOutput = { readonly generation: number; readonly expiresAt: number }
 export type SessionControlClaimOperation<E = never> = (
   input: SessionControlClaimInput,
 ) => Effect.Effect<SessionControlClaimOutput, E>
 
 export type SessionControlHeartbeatInput = { readonly sessionID: Session.ID }
-export type SessionControlHeartbeatOutput = {
-  readonly generation: number
-  readonly expiresAt: number
-  readonly token?: string | undefined
-}
+export type SessionControlHeartbeatOutput = { readonly generation: number; readonly expiresAt: number }
 export type SessionControlHeartbeatOperation<E = never> = (
   input: SessionControlHeartbeatInput,
 ) => Effect.Effect<SessionControlHeartbeatOutput, E>
@@ -502,11 +494,7 @@ export type SessionControlReleaseOperation<E = never> = (
 ) => Effect.Effect<SessionControlReleaseOutput, E>
 
 export type SessionControlTakeoverInput = { readonly sessionID: Session.ID }
-export type SessionControlTakeoverOutput = {
-  readonly generation: number
-  readonly expiresAt: number
-  readonly token?: string | undefined
-}
+export type SessionControlTakeoverOutput = { readonly generation: number; readonly expiresAt: number }
 export type SessionControlTakeoverOperation<E = never> = (
   input: SessionControlTakeoverInput,
 ) => Effect.Effect<SessionControlTakeoverOutput, E>
