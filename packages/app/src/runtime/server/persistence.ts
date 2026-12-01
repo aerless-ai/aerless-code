@@ -35,6 +35,8 @@ const StoredServer = Schema.Union([ServerHttp, ServerHttpBase, Schema.String]).p
 // of this schema, so decoding drops them.
 export const ServerState = Persistence.struct({
   list: Persistence.array(StoredServer),
+  /** This device's id, sent with every call so a session can tell its controller from its viewers. */
+  clientId: Persistence.optional(Schema.String),
   hidden: Schema.Record(
     Schema.String,
     Schema.mutableKey(Schema.Boolean.pipe(Schema.catchDecoding(() => Effect.succeed(Option.none())))),

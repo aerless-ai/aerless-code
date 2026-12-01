@@ -34,8 +34,13 @@ export function DialogPair(props: { open?: boolean }) {
         if (props.open && localhost) openUrl(localhost).catch(() => {})
         return {
           // The QR carries the LAN IPv4 address: a loopback address is useless to a phone.
-          lan: server.urls.map((url) => new URL(url)).find((url) => /^\d+\.\d+\.\d+\.\d+$/.test(url.hostname) && !url.hostname.startsWith("127.")),
-          links: server.urls.map((url) => new URL(url)).filter((url) => !url.hostname.startsWith("127.") && url.hostname !== "[::1]").map((url) => link(url.href)),
+          lan: server.urls
+            .map((url) => new URL(url))
+            .find((url) => /^\d+\.\d+\.\d+\.\d+$/.test(url.hostname) && !url.hostname.startsWith("127.")),
+          links: server.urls
+            .map((url) => new URL(url))
+            .filter((url) => !url.hostname.startsWith("127.") && url.hostname !== "[::1]")
+            .map((url) => link(url.href)),
           localhost,
           code: pairing.code,
           minutes: Math.round(pairing.expires_in / 60),

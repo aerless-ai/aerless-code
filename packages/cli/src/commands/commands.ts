@@ -607,6 +607,7 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
           ),
           Flag.withDefault(false),
         ),
+        viewOnly: Flag.Boolean("view-only").pipe(Flag.withDefault(false)),
       },
     }),
     Spec.make("webui", {
@@ -619,6 +620,10 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
         open: Flag.Boolean("open").pipe(
           Flag.withDescription("Open the browser (disable with --no-open to only print the link)"),
           Flag.withDefault(true),
+        ),
+        viewOnly: Flag.Boolean("view-only").pipe(
+          Flag.withDescription("Open a view-only session that cannot send prompts or approvals"),
+          Flag.withDefault(false),
         ),
       },
     }),

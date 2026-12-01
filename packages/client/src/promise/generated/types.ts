@@ -9,7 +9,7 @@ export type ServerInfo = {
   capabilities?: { persistentPty?: boolean | undefined } | undefined
 }
 
-export type PairingCode = { code: string; expires_in: number }
+export type PairingRole = "controller" | "viewer"
 
 export type PairingSession = { token: string }
 
@@ -123,6 +123,9 @@ export type SessionStructuredError = {
   status?: number
   response?: { body: string }
   retryAfterMs?: number
+  limitReason?: string
+  limitLane?: string
+  limitResetsAt?: number
 }
 
 export type SessionInterruptResponse = { interrupted: boolean }
@@ -142,6 +145,10 @@ export type FormOption = { value: string; label: string; description?: string }
 export type FormExternalField = { key: string; type: "external"; url: string; title?: string; description?: string }
 
 export type FormValue = string | number | "Infinity" | "-Infinity" | "NaN" | boolean | Array<string>
+
+export type SessionControlRole = "controller" | "viewer"
+
+export type SessionControlLease = { generation: number; expiresAt: number; token?: string | undefined }
 
 export type SessionStatsToolTotals = { calls: number; succeeded: number; failed: number; unfinished: number }
 
@@ -402,6 +409,8 @@ export type ConfigModelReasoning =
   | { supported: true; toggle?: boolean; effort?: Array<string>; budget?: { min?: number; max?: number } }
 
 export type ConfigShellOption = { path: string; name: string; acceptable: boolean }
+
+export type PairingCode = { code: string; expires_in: number; role: PairingRole; deviceId: string }
 
 export type LocationPublicRef = { directory: AbsolutePath }
 
@@ -687,6 +696,8 @@ export type FormMultiselectField = {
 }
 
 export type FormAnswer = { [x: string]: FormValue }
+
+export type SessionControlDevice = { clientID: string; role: SessionControlRole; expiresAt: number; generation: number }
 
 export type SessionStatsTools =
   | { mode: "none" }
@@ -1240,6 +1251,14 @@ export type FormState =
   | { status: "answered"; answer: FormAnswer }
   | { status: "cancelled"; message?: string }
 
+export type SessionControlStatus = {
+  controller?: string | undefined
+  generation: number
+  devices: Array<SessionControlDevice>
+  role?: SessionControlRole | undefined
+  clientID?: string | undefined
+}
+
 export type SessionAgentSelected = {
   id: EventID
   created: number
@@ -1522,6 +1541,7 @@ export type SessionStepEnded = {
     finish: "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown"
     rawFinish?: string
     native?: SessionMessageNative1
+    mode?: string
     cost: MoneyUSD
     tokens: TokenUsageInfo
     snapshot?: SnapshotID
@@ -1819,6 +1839,22 @@ export type SessionUsageUpdated = {
   type: "session.usage.updated"
   location?: LocationRef
   data: { sessionID: SessionID; cost: MoneyUSD; tokens: TokenUsageInfo }
+}
+
+export type SessionControl = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.control"
+  location?: LocationRef
+  data: {
+    sessionID: SessionID
+    action: "claim" | "heartbeat" | "takeover" | "release" | "expiry"
+    controllerID?: string | undefined
+    generation: number
+    role?: "controller" | "viewer" | undefined
+    expiresAt?: number | undefined
+  }
 }
 
 export type SessionTextDelta = {
@@ -3011,6 +3047,7 @@ export type V2Event =
   | SessionInboxEnqueued
   | SessionInboxCancelled
   | SessionInboxDeliveryChanged
+  | SessionControl
   | SessionExecutionStarted
   | SessionExecutionSucceeded
   | SessionExecutionFailed
@@ -3138,6 +3175,10 @@ export const isPluginNotFoundError = (value: unknown): value is PluginNotFoundEr
 export type InvalidCursorError = { readonly _tag: "InvalidCursorError"; readonly message: string }
 export const isInvalidCursorError = (value: unknown): value is InvalidCursorError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "InvalidCursorError"
+
+export type ForbiddenError = { readonly _tag: "ForbiddenError"; readonly message: string }
+export const isForbiddenError = (value: unknown): value is ForbiddenError =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "ForbiddenError"
 
 export type SessionNotFoundError = {
   readonly _tag: "SessionNotFoundError"
@@ -3316,10 +3357,6 @@ export type McpServerNotFoundError = {
 export const isMcpServerNotFoundError = (value: unknown): value is McpServerNotFoundError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "McpServerNotFoundError"
 
-export type ForbiddenError = { readonly _tag: "ForbiddenError"; readonly message: string }
-export const isForbiddenError = (value: unknown): value is ForbiddenError =>
-  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "ForbiddenError"
-
 export type ProjectNotFoundError = {
   readonly _tag: "ProjectNotFoundError"
   readonly projectID: string
@@ -3432,9 +3469,18 @@ export const isVcsInitNotSupportedError = (value: unknown): value is VcsInitNotS
 
 export type ServerInfoOutput = ServerInfo
 
+export type ServerPairInput = {
+  readonly role?: ("controller" | "viewer") | undefined
+  readonly deviceId?: string | undefined
+}
+
 export type ServerPairOutput = PairingCode
 
-export type ServerConnectInput = { readonly code: string }
+export type ServerConnectInput = {
+  readonly code: string
+  readonly role?: ("controller" | "viewer") | undefined
+  readonly deviceId?: string | undefined
+}
 
 export type ServerConnectOutput = PairingSession
 
@@ -3969,6 +4015,26 @@ export type SessionEnvironmentOutput = void
 export type SessionViewInput = { readonly sessionID: string; readonly idle: number }
 
 export type SessionViewOutput = void
+
+export type SessionControlStatusInput = { readonly sessionID: string }
+
+export type SessionControlStatusOutput = SessionControlStatus
+
+export type SessionControlClaimInput = { readonly sessionID: string }
+
+export type SessionControlClaimOutput = SessionControlLease
+
+export type SessionControlHeartbeatInput = { readonly sessionID: string }
+
+export type SessionControlHeartbeatOutput = SessionControlLease
+
+export type SessionControlReleaseInput = { readonly sessionID: string }
+
+export type SessionControlReleaseOutput = void
+
+export type SessionControlTakeoverInput = { readonly sessionID: string }
+
+export type SessionControlTakeoverOutput = SessionControlLease
 
 export type ExperimentalSessionStatsInput = {
   readonly from?: number | undefined
@@ -4578,6 +4644,7 @@ export type EventSubscribeInput = {
         | "session.inbox.enqueued"
         | "session.inbox.cancelled"
         | "session.inbox.delivery.changed"
+        | "session.control"
         | "session.execution.started"
         | "session.execution.succeeded"
         | "session.execution.failed"

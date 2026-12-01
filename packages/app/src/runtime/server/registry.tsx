@@ -7,6 +7,7 @@ import { ServerScope } from "@/runtime/server/scope"
 import { sameLoopbackServer } from "./loopback"
 import type { PluginServerStatus } from "./plugin-machine"
 import { ServerHttp, ServerHttpBase, ServerKey, ServerState } from "./persistence"
+import { setDeviceId } from "./device"
 
 type StoredState = typeof ServerState.Type
 
@@ -229,10 +230,15 @@ export const { use: useServers, provider: ServersProvider } = createSimpleContex
         previousKey: "server.v3",
       },
       ServerState,
-      { list: [], hidden: {}, lastProjectID: {}, usedProjectIDs: {}, hostnames: {}, projects: {} },
+      { list: [], clientId: undefined, hidden: {}, lastProjectID: {}, usedProjectIDs: {}, hostnames: {}, projects: {} },
     )
 
     const language = useLanguage()
+
+    // One device id per install, created on first use and kept in the server store.
+    const clientId = store.clientId ?? crypto.randomUUID()
+    if (!store.clientId) setStore("clientId", clientId)
+    setDeviceId(clientId)
 
     const allServers = createMemo((): Array<ServerConnection.Any> => {
       return resolveServerList({ stored: store.list, props: props.servers })
