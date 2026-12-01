@@ -37,6 +37,11 @@ export type ControlApi = {
 
 const HEARTBEAT_MS = 10_000
 
+/** Presence heartbeats come from this screen's own refresh, so reacting to one would loop. */
+export function shouldRefreshOnControlEvent(event: ControlEvent, sessionID: string): boolean {
+  return event.data?.sessionID === sessionID && event.data.action !== "heartbeat"
+}
+
 /**
  * This device's control of one session. A controller claims a free lease and renews it every ten seconds; a viewer
  * only reads the status and is never writable. `events` reports `session.control` so a takeover takes effect at once.
@@ -135,7 +140,7 @@ export function createSessionControl(input: {
     const events = input.events
     if (!sessionID || !events) return
     const stop = events.on("session.control", (event) => {
-      if (event.data?.sessionID !== sessionID) return
+      if (!shouldRefreshOnControlEvent(event, sessionID)) return
       void refresh(sessionID)
     })
     onCleanup(stop)
