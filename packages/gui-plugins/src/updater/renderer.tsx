@@ -12,10 +12,12 @@ import {
   type WindowUpdaterEvent,
 } from "./window-machine"
 import { webUpdates } from "./web"
+import { installNotices } from "./notices"
 import type definition from "./index"
 
 const setup: Plugin.Setup<typeof definition> = (ctx) => {
   if (!ctx.desktop) return webUpdates(ctx)
+  installNotices(ctx)
   const updater = ctx.main(Updater)
   // Undefined until main's updater is up and has sent its state, and again while it is gone.
   const state = () => updater.state()
