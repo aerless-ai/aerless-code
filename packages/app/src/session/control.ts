@@ -29,6 +29,7 @@ export type ControlApi = {
       clientID?: string
     }>
     claim(input: { sessionID: string }, options?: { signal?: AbortSignal }): Promise<{ generation: number }>
+    presence(input: { sessionID: string }, options?: { signal?: AbortSignal }): Promise<{ expiresAt: number }>
     takeover(input: { sessionID: string }, options?: { signal?: AbortSignal }): Promise<{ generation: number }>
     release(input: { sessionID: string }, options?: { signal?: AbortSignal }): Promise<void>
   }
@@ -98,8 +99,9 @@ export function createSessionControl(input: {
   const refresh = async (sessionID: string) => {
     try {
       const current = await status(sessionID)
-      // The first controller to open a free session claims it; a viewer never does.
+      // The first controller to open a free session claims it; a viewer only takes one of the three viewer seats.
       if (current.role === "controller" && !current.controller) await claim(sessionID)
+      if (current.role === "viewer") await input.api().control.presence({ sessionID })
     } catch (error) {
       setState({ role: "viewer", generation: 0, loading: false, error: String(error) })
     }
@@ -107,8 +109,9 @@ export function createSessionControl(input: {
 
   const heartbeat = async (sessionID: string) => {
     const current = state()
-    if (current.role !== "controller") return void (await status(sessionID).catch(() => undefined))
     try {
+      // A viewer renews its seat too, so the three-viewer cap tracks live devices rather than stale rows.
+      if (current.role === "viewer") return void (await input.api().control.presence({ sessionID }))
       await claim(sessionID)
     } catch {
       await status(sessionID).catch(() => undefined)

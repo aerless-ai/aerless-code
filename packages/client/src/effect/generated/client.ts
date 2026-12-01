@@ -105,6 +105,8 @@ import type {
   SessionControlClaimOutput,
   SessionControlHeartbeatInput,
   SessionControlHeartbeatOutput,
+  SessionControlPresenceInput,
+  SessionControlPresenceOutput,
   SessionControlReleaseInput,
   SessionControlReleaseOutput,
   SessionControlTakeoverInput,
@@ -825,6 +827,13 @@ const EndpointSessionControlHeartbeat = (raw: RawClient["server.session"]) => (i
     ),
   )
 
+const EndpointSessionControlPresence = (raw: RawClient["server.session"]) => (input: SessionControlPresenceInput) =>
+  preserveEffect<SessionControlPresenceOutput>()(
+    raw["session.control.presence"]({ params: { sessionID: input["sessionID"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
 const EndpointSessionControlRelease = (raw: RawClient["server.session"]) => (input: SessionControlReleaseInput) =>
   preserveEffect<SessionControlReleaseOutput>()(
     raw["session.control.release"]({ params: { sessionID: input["sessionID"] } }).pipe(Effect.mapError(mapClientError)),
@@ -882,6 +891,7 @@ const adaptGroupSession = (raw: RawClient["server.session"]) => ({
     status: EndpointSessionControlStatus(raw),
     claim: EndpointSessionControlClaim(raw),
     heartbeat: EndpointSessionControlHeartbeat(raw),
+    presence: EndpointSessionControlPresence(raw),
     release: EndpointSessionControlRelease(raw),
     takeover: EndpointSessionControlTakeover(raw),
   },

@@ -121,9 +121,10 @@ export function authorizedRequest(request: HttpServerRequest.HttpServerRequest, 
   return identityFromRequest(request, config).pipe(Effect.map((identity) => identity !== undefined))
 }
 
-// Everything a viewer may read to render the conversation, matched against the route template rather than the raw
-// path. Sensitive routes are denied below even when they are GETs. There is no general filesystem route: a viewer
-// reads file content only through the session's own diff and message payloads.
+// A viewer is server-wide read-only for session and conversation data: it may list and read any session's transcript,
+// diff and pending requests on this server. It is never allowed credentials, settings, arbitrary files, VCS outside a
+// session, or control. Matched against the route template rather than the raw path, so prefixed mounts agree. Sensitive
+// routes are denied below even when they are GETs, and there is no general filesystem route at all.
 const VIEWER_GET = [
   /^\/api\/info$/,
   /^\/api\/event$/,
@@ -132,13 +133,14 @@ const VIEWER_GET = [
   /^\/api\/session\/:sessionID$/,
   /^\/api\/session\/:sessionID\/(context|diff|inbox)$/,
   /^\/api\/session\/:sessionID\/control$/,
+  /^\/api\/session\/:sessionID\/control\/presence$/,
+  /^\/api\/session\/:sessionID\/message$/,
   /^\/api\/session\/:sessionID\/message\/:messageID$/,
   /^\/api\/session\/:sessionID\/form(\/:formID)?$/,
   /^\/api\/session\/:sessionID\/permission(\/:requestID)?$/,
   /^\/api\/experimental\/session\/:sessionID\/(export|log)$/,
   /^\/api\/project$/,
   /^\/api\/location$/,
-  /^\/api\/vcs(\/.*)?$/,
 ]
 
 const VIEWER_SENSITIVE =
@@ -151,6 +153,8 @@ const CONTROL_MUTATION = /^\/api\/session\/:sessionID\/control\/(claim|heartbeat
 export function viewerAllowed(method: string, routePath: string) {
   if (VIEWER_SENSITIVE.test(routePath)) return false
   if (CONTROL_MUTATION.test(routePath)) return false
+  // A viewer registers and renews its own seat; this is presence, not control.
+  if (routePath === "/api/session/:sessionID/control/presence") return method === "POST"
   if (method !== "GET") return false
   return VIEWER_GET.some((pattern) => pattern.test(routePath))
 }
@@ -165,6 +169,7 @@ export const CONTROL_EXEMPT: ReadonlySet<string> = new Set([
   "/api/session/:sessionID/control/heartbeat",
   "/api/session/:sessionID/control/release",
   "/api/session/:sessionID/control/takeover",
+  "/api/session/:sessionID/control/presence",
   "/api/experimental/session/import",
   "/api/experimental/session/:sessionID/wait",
 ])
@@ -224,19 +229,21 @@ export const authorizationLayer = Layer.effect(
         }
         requestAuth.set(request, { config, identity })
 
-        // A client id is never trusted over the signed token: naming another device is refused outright.
-        const named = request.headers[CLIENT_ID_HEADER]
-        if (identity.deviceId && named && named !== identity.deviceId)
-          return yield* new UnauthorizedError({ message: "The client id does not match this device's signed token" })
-
         const routePath = route.route.path
         if (identity.role === "viewer" && !viewerAllowed(request.method, routePath))
           return yield* new UnauthorizedError({ message: "This device is paired as view-only" })
 
-        // The local password and tokens from before roles existed carry no device id; they keep working as before.
-        if (requiresControl(request.method, routePath) && identity.role === "controller" && identity.deviceId) {
+        const sessionID = sessionIDOf(route)
+        // `global` forms belong to no session row; they are answered by a controller without a session lease.
+        if (requiresControl(request.method, routePath) && sessionID !== "global") {
+          // Only the local password bypasses the lease. A two-part token predates device ids, so it cannot prove
+          // ownership of a lease; it is refused rather than treated as local.
+          if (!identity.local && !identity.deviceId)
+            return yield* new UnauthorizedError({
+              message: "This session token predates multi-device control. Pair this device again to change sessions.",
+            })
+          if (!identity.deviceId) return yield* effect
           const generation = Number(request.headers[CONTROL_GENERATION_HEADER])
-          const sessionID = sessionIDOf(route)
           if (!sessionID) return yield* new UnauthorizedError({ message: "A session is required to change this" })
           yield* control.check(sessionID, identity.deviceId, Number.isSafeInteger(generation) ? generation : 0).pipe(
             Effect.catchTag(

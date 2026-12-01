@@ -4028,6 +4028,10 @@ export type SessionControlHeartbeatInput = { readonly sessionID: string }
 
 export type SessionControlHeartbeatOutput = SessionControlLease
 
+export type SessionControlPresenceInput = { readonly sessionID: string }
+
+export type SessionControlPresenceOutput = SessionControlLease
+
 export type SessionControlReleaseInput = { readonly sessionID: string }
 
 export type SessionControlReleaseOutput = void

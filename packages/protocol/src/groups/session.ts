@@ -984,8 +984,24 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
         .annotateMerge(
           OpenApi.annotations({
             identifier: "session.control.heartbeat",
-            summary: "Renew session presence",
-            description: "Renew this device's lease or viewer seat. Clients send this every ten seconds.",
+            summary: "Renew the controller lease",
+            description: "Renew this controller device's lease. Clients send this every ten seconds.",
+          }),
+        ),
+    )
+    .add(
+      HttpApiEndpoint.post("session.control.presence", "/api/session/:sessionID/control/presence", {
+        params: { sessionID: Session.ID },
+        success: SessionControlLease,
+        error: [SessionNotFoundError, ConflictError, ForbiddenError],
+      })
+        .middleware(sessionLocationMiddleware)
+        .annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.control.presence",
+            summary: "Renew viewer presence",
+            description:
+              "Register or renew a view-only device's seat. A session holds one controller and three viewers.",
           }),
         ),
     )

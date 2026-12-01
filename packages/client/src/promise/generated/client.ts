@@ -99,6 +99,8 @@ import type {
   SessionControlClaimOutput,
   SessionControlHeartbeatInput,
   SessionControlHeartbeatOutput,
+  SessionControlPresenceInput,
+  SessionControlPresenceOutput,
   SessionControlReleaseInput,
   SessionControlReleaseOutput,
   SessionControlTakeoverInput,
@@ -1183,6 +1185,17 @@ export function make(options: ClientOptions) {
             {
               method: "POST",
               path: `/api/session/${encodeURIComponent(input.sessionID)}/control/heartbeat`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 403, 404, 409],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        presence: (input: SessionControlPresenceInput, requestOptions?: RequestOptions) =>
+          request<SessionControlPresenceOutput>(
+            {
+              method: "POST",
+              path: `/api/session/${encodeURIComponent(input.sessionID)}/control/presence`,
               successStatus: 200,
               declaredStatuses: [400, 401, 403, 404, 409],
               empty: false,

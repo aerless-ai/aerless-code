@@ -46,6 +46,8 @@ export interface Interface {
   readonly join: (sessionID: string, clientID: string, role: Role) => Effect.Effect<Device, Conflict>
   readonly claim: (sessionID: string, clientID: string) => Effect.Effect<Device, Conflict>
   readonly heartbeat: (sessionID: string, clientID: string) => Effect.Effect<Device, Conflict>
+  /** Registers or renews a viewer's seat, which is capped at three per session. */
+  readonly presence: (sessionID: string, clientID: string) => Effect.Effect<Device, Conflict>
   readonly takeover: (sessionID: string, clientID: string) => Effect.Effect<Device, Conflict>
   readonly release: (sessionID: string, clientID: string) => Effect.Effect<void>
   readonly check: (sessionID: string, clientID: string, generation: number) => Effect.Effect<Device, Forbidden | Stale>
@@ -212,6 +214,11 @@ export function make(db: Database.Interface["db"], bus: Bus.Interface): Interfac
     claim,
     heartbeat: Effect.fn("SessionControl.heartbeat")(function* (sessionID, clientID) {
       return yield* claim(sessionID, clientID)
+    }),
+    presence: Effect.fn("SessionControl.presence")(function* (sessionID, clientID) {
+      const device = yield* join(sessionID, clientID, "viewer")
+      yield* publish(sessionID, "heartbeat", device)
+      return device
     }),
     takeover,
     release: Effect.fn("SessionControl.release")(function* (sessionID, clientID) {

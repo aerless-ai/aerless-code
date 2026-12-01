@@ -5,6 +5,8 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
 import { SessionControl } from "@opencode/core/session/control"
+import { SessionControlTable } from "@opencode/core/session/sql"
+import { eq } from "drizzle-orm"
 
 const layer = AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node]))
 
@@ -77,6 +79,31 @@ describe("session control", () => {
     expect(result.conflict._tag).toBe("SessionControl.Conflict")
     expect(result.status.devices).toHaveLength(4)
     expect(result.status.controller?.clientID).toBe("client-a")
+  })
+
+  test("an expired viewer seat is pruned, so a new viewer can join", async () => {
+    const sessionID = "ses_control_viewer_expiry"
+    const result = await run(
+      sessionID,
+      Effect.gen(function* () {
+        const db = (yield* Database.Service).db
+        const control = SessionControl.make(db, yield* Bus.Service)
+        yield* control.presence(sessionID, "viewer-1")
+        yield* control.presence(sessionID, "viewer-2")
+        yield* control.presence(sessionID, "viewer-3")
+        yield* db
+          .update(SessionControlTable)
+          .set({ expires_at: Date.now() - 1 })
+          .where(eq(SessionControlTable.client_id, "viewer-1"))
+          .run()
+        const joined = yield* control.presence(sessionID, "viewer-4")
+        const status = yield* control.status(sessionID)
+        return { joined, status }
+      }),
+    )
+
+    expect(result.joined.clientID).toBe("viewer-4")
+    expect(result.status.devices.map((device) => device.clientID).sort()).toEqual(["viewer-2", "viewer-3", "viewer-4"])
   })
 
   test("concurrent claims give exactly one controller and one conflict", async () => {
