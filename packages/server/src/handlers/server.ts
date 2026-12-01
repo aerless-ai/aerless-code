@@ -31,7 +31,7 @@ export const ServerHandler = HttpApiBuilder.group(Api, "server.server", (handler
           }
         }),
       )
-      .handle("server.pair", () => pairing.issue())
+      .handle("server.pair", (ctx) => pairing.issue(ctx.query))
       .handle("server.imageModels", () =>
         aerless(["models", "--json"]).pipe(
           Effect.flatMap((out) => decodeImageModels(out)),
@@ -63,7 +63,9 @@ export const ServerHandler = HttpApiBuilder.group(Api, "server.server", (handler
         aerless(["studio", "--from", "aerless-code"]).pipe(
           Effect.flatMap((out) => {
             const url = out.match(/https?:\/\/\S+/)?.[0]
-            return url ? Effect.succeed({ url: url.replace("127.0.0.1", "localhost") }) : Effect.fail(new Error("The picture studio did not print an address."))
+            return url
+              ? Effect.succeed({ url: url.replace("127.0.0.1", "localhost") })
+              : Effect.fail(new Error("The picture studio did not print an address."))
           }),
           Effect.mapError((error) => new ServiceUnavailableError({ message: error.message, service: "aerless" })),
         ),
@@ -74,7 +76,9 @@ export const ServerHandler = HttpApiBuilder.group(Api, "server.server", (handler
           const request = yield* HttpServerRequest.HttpServerRequest
           // Browser navigations ask for HTML; everything else is an API client that wants the token.
           const browser = request.headers.accept?.includes("text/html") === true
-          const token = (yield* pairing.consume(ctx.params.code)) ? ServerAuth.issueSession(auth) : undefined
+          // The role is bound when the code is issued; a query cannot escalate a view-only code.
+          const grant = yield* pairing.consume(ctx.params.code)
+          const token = grant ? ServerAuth.issueSession(auth, Date.now(), grant) : undefined
           if (token === undefined) {
             if (!browser) return yield* new UnauthorizedError({ message: "Pairing link expired or already used" })
             return HttpServerResponse.text(

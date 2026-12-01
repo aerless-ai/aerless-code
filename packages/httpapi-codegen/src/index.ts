@@ -982,7 +982,8 @@ function renderPromiseTypes(
     const property = SchemaAST.isObjects(ast)
       ? ast.propertySignatures.find((property) => property.name === name)
       : undefined
-    if (property === undefined) return `(${typeOf(schema, decoded)})[${JSON.stringify(name)}]`
+    // The schema may be a nullable union (an optional payload), so its fields come from the non-null side.
+    if (property === undefined) return `NonNullable<${typeOf(schema, decoded)}>[${JSON.stringify(name)}]`
     const type = Schema.make<Schema.Top>(property.type)
     // Indexing an optional property includes undefined, so keep it when the field schema omits it.
     if (!SchemaAST.isOptional(property.type) || includesUndefined(property.type)) return typeOf(type)
@@ -2158,7 +2159,9 @@ function renderGroup(group: Group) {
         if (slot === undefined) {
           throw new GenerationError({ reason: `Missing input schema: ${group.identifier}.${endpoint.identifier}` })
         }
-        return `readonly ${JSON.stringify(field.name)}${field.optional ? "?" : ""}: ${isOpaquePayload(operation) && field.source === "payload" ? `typeof ${slot.name}.Type` : `(typeof ${slot.name}.Type)[${JSON.stringify(field.name)}]`}`
+        // A payload with a decoding default encodes as possibly undefined, so its fields come from the non-null side.
+        const payload = `(typeof ${slot.name}.Type)`
+        return `readonly ${JSON.stringify(field.name)}${field.optional ? "?" : ""}: ${isOpaquePayload(operation) && field.source === "payload" ? `typeof ${slot.name}.Type` : `${field.source === "payload" ? `NonNullable<${payload}>` : payload}[${JSON.stringify(field.name)}]`}`
       })
       .join("; ")
     const argument =

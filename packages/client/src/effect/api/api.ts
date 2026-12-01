@@ -57,10 +57,23 @@ export type ServerInfoOutput = {
 }
 export type ServerInfoOperation<E = never> = () => Effect.Effect<ServerInfoOutput, E>
 
-export type ServerPairOutput = { readonly code: string; readonly expires_in: number }
-export type ServerPairOperation<E = never> = () => Effect.Effect<ServerPairOutput, E>
+export type ServerPairInput = {
+  readonly role?: ("controller" | "viewer") | undefined
+  readonly deviceId?: string | undefined
+}
+export type ServerPairOutput = {
+  readonly code: string
+  readonly expires_in: number
+  readonly role: "controller" | "viewer"
+  readonly deviceId: string
+}
+export type ServerPairOperation<E = never> = (input?: ServerPairInput) => Effect.Effect<ServerPairOutput, E>
 
-export type ServerConnectInput = { readonly code: string }
+export type ServerConnectInput = {
+  readonly code: string
+  readonly role?: ("controller" | "viewer") | undefined
+  readonly deviceId?: string | undefined
+}
 export type ServerConnectOutput = { readonly token: string }
 export type ServerConnectOperation<E = never> = (input: ServerConnectInput) => Effect.Effect<ServerConnectOutput, E>
 
@@ -445,6 +458,59 @@ export type SessionViewInput = { readonly sessionID: Session.ID; readonly idle: 
 export type SessionViewOutput = void
 export type SessionViewOperation<E = never> = (input: SessionViewInput) => Effect.Effect<SessionViewOutput, E>
 
+export type SessionControlStatusInput = { readonly sessionID: Session.ID }
+export type SessionControlStatusOutput = {
+  readonly controller?: string | undefined
+  readonly generation: number
+  readonly devices: ReadonlyArray<{
+    readonly clientID: string
+    readonly role: "controller" | "viewer"
+    readonly expiresAt: number
+    readonly generation: number
+  }>
+  readonly role?: ("controller" | "viewer") | undefined
+  readonly clientID?: string | undefined
+}
+export type SessionControlStatusOperation<E = never> = (
+  input: SessionControlStatusInput,
+) => Effect.Effect<SessionControlStatusOutput, E>
+
+export type SessionControlClaimInput = { readonly sessionID: Session.ID }
+export type SessionControlClaimOutput = {
+  readonly generation: number
+  readonly expiresAt: number
+  readonly token?: string | undefined
+}
+export type SessionControlClaimOperation<E = never> = (
+  input: SessionControlClaimInput,
+) => Effect.Effect<SessionControlClaimOutput, E>
+
+export type SessionControlHeartbeatInput = { readonly sessionID: Session.ID }
+export type SessionControlHeartbeatOutput = {
+  readonly generation: number
+  readonly expiresAt: number
+  readonly token?: string | undefined
+}
+export type SessionControlHeartbeatOperation<E = never> = (
+  input: SessionControlHeartbeatInput,
+) => Effect.Effect<SessionControlHeartbeatOutput, E>
+
+export type SessionControlReleaseInput = { readonly sessionID: Session.ID }
+export type SessionControlReleaseOutput = void
+export type SessionControlReleaseOperation<E = never> = (
+  input: SessionControlReleaseInput,
+) => Effect.Effect<SessionControlReleaseOutput, E>
+
+export type SessionControlTakeoverInput = { readonly sessionID: Session.ID }
+export type SessionControlTakeoverOutput = {
+  readonly generation: number
+  readonly expiresAt: number
+  readonly token?: string | undefined
+}
+export type SessionControlTakeoverOperation<E = never> = (
+  input: SessionControlTakeoverInput,
+) => Effect.Effect<SessionControlTakeoverOutput, E>
+
 export interface SessionApi<E = never> {
   readonly list: SessionListOperation<E>
   readonly create: SessionCreateOperation<E>
@@ -486,6 +552,13 @@ export interface SessionApi<E = never> {
   }
   readonly environment: SessionEnvironmentOperation<E>
   readonly view: SessionViewOperation<E>
+  readonly control: {
+    readonly status: SessionControlStatusOperation<E>
+    readonly claim: SessionControlClaimOperation<E>
+    readonly heartbeat: SessionControlHeartbeatOperation<E>
+    readonly release: SessionControlReleaseOperation<E>
+    readonly takeover: SessionControlTakeoverOperation<E>
+  }
 
   /** @deprecated Use `client.experimental.session.stats`. Removed in the next minor. */
   readonly stats: ExperimentalSessionStatsOperation<E>
@@ -910,6 +983,9 @@ export type ExperimentalSessionLogOutput =
               readonly status?: number | undefined
               readonly response?: { readonly body: string } | undefined
               readonly retryAfterMs?: number | undefined
+              readonly limitReason?: string | undefined
+              readonly limitLane?: string | undefined
+              readonly limitResetsAt?: number | undefined
             }
           }
         }
@@ -1060,6 +1136,7 @@ export type ExperimentalSessionLogOutput =
             readonly finish: "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown"
             readonly rawFinish?: string | undefined
             readonly native?: SessionMessage.Native | undefined
+            readonly mode?: string | undefined
             readonly cost: Money.USD
             readonly tokens: {
               readonly input: number
@@ -1089,6 +1166,9 @@ export type ExperimentalSessionLogOutput =
               readonly status?: number | undefined
               readonly response?: { readonly body: string } | undefined
               readonly retryAfterMs?: number | undefined
+              readonly limitReason?: string | undefined
+              readonly limitLane?: string | undefined
+              readonly limitResetsAt?: number | undefined
             }
             readonly finish?: "content-filter" | undefined
             readonly rawFinish?: string | undefined
@@ -1278,6 +1358,9 @@ export type ExperimentalSessionLogOutput =
               readonly status?: number | undefined
               readonly response?: { readonly body: string } | undefined
               readonly retryAfterMs?: number | undefined
+              readonly limitReason?: string | undefined
+              readonly limitLane?: string | undefined
+              readonly limitResetsAt?: number | undefined
             }
             readonly content?:
               | readonly [
@@ -1326,6 +1409,9 @@ export type ExperimentalSessionLogOutput =
               readonly status?: number | undefined
               readonly response?: { readonly body: string } | undefined
               readonly retryAfterMs?: number | undefined
+              readonly limitReason?: string | undefined
+              readonly limitLane?: string | undefined
+              readonly limitResetsAt?: number | undefined
             }
           }
         }
@@ -1388,6 +1474,9 @@ export type ExperimentalSessionLogOutput =
               readonly status?: number | undefined
               readonly response?: { readonly body: string } | undefined
               readonly retryAfterMs?: number | undefined
+              readonly limitReason?: string | undefined
+              readonly limitLane?: string | undefined
+              readonly limitResetsAt?: number | undefined
             }
             readonly inputID?: SessionMessage.ID | undefined
             readonly cost?: Money.USD | undefined
@@ -2169,6 +2258,7 @@ export type EventSubscribeInput = {
         | "session.inbox.enqueued"
         | "session.inbox.cancelled"
         | "session.inbox.delivery.changed"
+        | "session.control"
         | "session.execution.started"
         | "session.execution.succeeded"
         | "session.execution.failed"

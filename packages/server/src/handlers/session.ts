@@ -6,16 +6,22 @@ import { SessionTransfer } from "@opencode/core/session/transfer"
 import { InstructionEntry } from "@opencode/core/session/instruction-entry"
 import { Form } from "@opencode/core/form"
 import { DateTime, Effect, Stream } from "effect"
-import { HttpServerResponse } from "effect/http"
+import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApiBuilder, HttpApiSchema } from "effect/http-api"
 import { SessionMediaMessageResponse } from "@opencode/protocol/groups/message"
 import { SessionMediaInboxResponse } from "@opencode/protocol/groups/session"
 import { Api } from "../api"
+import { ServerAuth } from "../auth"
+import { callerFromRequest, requireControl } from "../control-request"
+import { SessionControl } from "@opencode/core/session/control"
+import { Bus } from "@opencode/core/bus"
+import { Database } from "@opencode/core/database/database"
 import { wantsMediaRefs } from "../media-uri"
 import {
   ConflictError,
   CommandExecutionError,
   CommandNotFoundError,
+  ForbiddenError,
   FormAlreadySettledError,
   FormInvalidAnswerError,
   FormNotFoundError,
@@ -40,6 +46,14 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
     const transfer = yield* SessionTransfer.Service
     const instructions = yield* InstructionEntry.Service
     const instances = yield* Instance.Service
+    const control = SessionControl.make((yield* Database.Service).db, yield* Bus.Service)
+    const caller = Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest
+      const current = yield* callerFromRequest(request, ServerAuth.info())
+      if (!current) return yield* new ForbiddenError({ message: "Authentication required" })
+      return current
+    })
+    const controlConflict = (error: SessionControl.Conflict) => new ConflictError({ message: error.message })
     const requireSession = (sessionID: Session.ID) =>
       session.get(sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
     const requireOwnedForm = Effect.fnUntraced(function* (sessionID: Form.Info["sessionID"], formID: Form.ID) {
@@ -183,6 +197,93 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         }),
       )
       .handle(
+        "session.control.status",
+        Effect.fn(function* (ctx) {
+          const current = yield* caller
+          // A viewer that opens the session takes one of the three viewer seats.
+          if (current.clientID && current.identity.role === "viewer")
+            yield* control
+              .join(ctx.params.sessionID, current.clientID, "viewer")
+              .pipe(Effect.catchTag("SessionControl.Conflict", () => Effect.void))
+          const status = yield* control.status(ctx.params.sessionID)
+          return {
+            controller: status.controller?.clientID,
+            generation: status.generation,
+            devices: status.devices,
+            role: current.identity.role,
+            clientID: current.clientID,
+          }
+        }),
+      )
+      .handle(
+        "session.control.claim",
+        Effect.fn(function* (ctx) {
+          const current = yield* caller
+          if (!current.clientID)
+            return yield* new ForbiddenError({ message: "A client id is required to claim control" })
+          const device = yield* control
+            .claim(ctx.params.sessionID, current.clientID)
+            .pipe(Effect.catchTag("SessionControl.Conflict", controlConflict))
+          return {
+            generation: device.generation,
+            expiresAt: device.expiresAt,
+            token:
+              current.identity.role === "viewer"
+                ? ServerAuth.issueSession(ServerAuth.info(), Date.now(), {
+                    role: "controller",
+                    deviceId: current.clientID,
+                  })
+                : undefined,
+          }
+        }),
+      )
+      .handle(
+        "session.control.heartbeat",
+        Effect.fn(function* (ctx) {
+          const current = yield* caller
+          if (!current.clientID)
+            return yield* new ForbiddenError({ message: "A client id is required to renew presence" })
+          const device =
+            current.identity.role === "controller"
+              ? yield* control
+                  .claim(ctx.params.sessionID, current.clientID)
+                  .pipe(Effect.catchTag("SessionControl.Conflict", controlConflict))
+              : yield* control
+                  .heartbeat(ctx.params.sessionID, current.clientID, "viewer")
+                  .pipe(Effect.catchTag("SessionControl.Conflict", controlConflict))
+          return { generation: device.generation, expiresAt: device.expiresAt }
+        }),
+      )
+      .handle(
+        "session.control.release",
+        Effect.fn(function* (ctx) {
+          const current = yield* caller
+          if (!current.clientID)
+            return yield* new ForbiddenError({ message: "A client id is required to release control" })
+          yield* control.release(ctx.params.sessionID, current.clientID)
+          return HttpApiSchema.NoContent.make()
+        }),
+      )
+      .handle(
+        "session.control.takeover",
+        Effect.fn(function* (ctx) {
+          const current = yield* caller
+          if (!current.clientID)
+            return yield* new ForbiddenError({ message: "A client id is required to take control" })
+          const device = yield* control
+            .takeover(ctx.params.sessionID, current.clientID)
+            .pipe(Effect.catchTag("SessionControl.Conflict", controlConflict))
+          return {
+            generation: device.generation,
+            expiresAt: device.expiresAt,
+            token: ServerAuth.issueSession(ServerAuth.info(), Date.now(), {
+              role: "controller",
+              deviceId: current.clientID,
+            }),
+          }
+        }),
+      )
+      .handle(
         "session.remove",
         Effect.fn(function* (ctx) {
           yield* session.remove(ctx.params.sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
@@ -289,6 +390,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.prompt",
         Effect.fn(function* (ctx) {
+          yield* requireControl(control, ctx.params.sessionID)
           return {
             data: yield* session
               .prompt({
@@ -326,6 +428,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.command",
         Effect.fn(function* (ctx) {
+          yield* requireControl(control, ctx.params.sessionID)
           yield* session
             .command({
               sessionID: ctx.params.sessionID,
@@ -408,6 +511,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.shell",
         Effect.fn(function* (ctx) {
+          yield* requireControl(control, ctx.params.sessionID)
           yield* session
             .shell({ sessionID: ctx.params.sessionID, id: ctx.payload.id, command: ctx.payload.command })
             .pipe(Effect.catchTag("Session.NotFoundError", missingSession))
@@ -444,6 +548,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.revert.stage",
         Effect.fn(function* (ctx) {
+          yield* requireControl(control, ctx.params.sessionID)
           yield* Effect.log("session.revert.stage", {
             sessionID: ctx.params.sessionID,
             messageID: ctx.payload.messageID,
@@ -465,6 +570,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.revert.clear",
         Effect.fn(function* (ctx) {
+          yield* requireControl(control, ctx.params.sessionID)
           yield* Effect.log("session.revert.clear", { sessionID: ctx.params.sessionID })
           yield* session.revert
             .clear(ctx.params.sessionID)
@@ -480,6 +586,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.revert.commit",
         Effect.fn(function* (ctx) {
+          yield* requireControl(control, ctx.params.sessionID)
           yield* Effect.log("session.revert.commit", { sessionID: ctx.params.sessionID })
           yield* session.revert
             .commit(ctx.params.sessionID)
@@ -607,6 +714,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.interrupt",
         Effect.fn(function* (ctx) {
+          yield* requireControl(control, ctx.params.sessionID)
           yield* requireSession(ctx.params.sessionID)
           return { interrupted: yield* session.interrupt(ctx.params.sessionID, { resume: ctx.query.resume }) }
         }),
@@ -681,6 +789,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.form.reply",
         Effect.fn(function* (ctx) {
+          yield* requireControl(control, ctx.params.sessionID)
           const owned = yield* requireOwnedForm(ctx.params.sessionID, ctx.params.formID)
           yield* owned.form.reply({ id: ctx.params.formID, answer: ctx.payload.answer }).pipe(
             Effect.catchTags({

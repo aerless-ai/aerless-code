@@ -3,6 +3,7 @@ export default {
   title: "Pairing",
   description: "Connect another device to this machine's Aerless Code server.",
   "pair.title": "Pair a device",
+  "viewOnly.title": "View only",
   "pair.description":
     "Connect a phone, tablet, or another computer from anywhere through an end-to-end encrypted tunnel.",
   "pair.open": "Pair device",

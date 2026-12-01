@@ -664,6 +664,20 @@ export namespace RevertEvent {
   })
 }
 
+export const Control = Event.ephemeral({
+  type: "session.control",
+  schema: {
+    ...Base,
+    action: Schema.Literals(["claim", "heartbeat", "takeover", "release", "expiry"]),
+    /** The client holding control after the change; absent when control is free. */
+    controllerID: Schema.optional(Schema.String),
+    generation: Schema.Int,
+    role: Schema.optional(Schema.Literals(["controller", "viewer"])),
+    expiresAt: Schema.optional(Schema.Finite),
+  },
+})
+export type Control = typeof Control.Type
+
 export const Definitions = Event.inventory(
   Created,
   AgentSelected,
@@ -682,6 +696,7 @@ export const Definitions = Event.inventory(
   InboxEnqueued,
   InboxCancelled,
   InboxDeliveryChanged,
+  Control,
   Execution.Started,
   Execution.Succeeded,
   Execution.Failed,

@@ -6,6 +6,7 @@ import { HttpApiClient } from "effect/http-api"
 import { ClientApi } from "../../contract"
 import type {
   ServerInfoOutput,
+  ServerPairInput,
   ServerPairOutput,
   ServerConnectInput,
   ServerConnectOutput,
@@ -98,6 +99,16 @@ import type {
   SessionEnvironmentOutput,
   SessionViewInput,
   SessionViewOutput,
+  SessionControlStatusInput,
+  SessionControlStatusOutput,
+  SessionControlClaimInput,
+  SessionControlClaimOutput,
+  SessionControlHeartbeatInput,
+  SessionControlHeartbeatOutput,
+  SessionControlReleaseInput,
+  SessionControlReleaseOutput,
+  SessionControlTakeoverInput,
+  SessionControlTakeoverOutput,
   ExperimentalSessionStatsInput,
   ExperimentalSessionStatsOutput,
   ExperimentalSessionImportInput,
@@ -370,12 +381,19 @@ const preserveStream =
 const EndpointServerInfo = (raw: RawClient["server.server"]) => () =>
   preserveEffect<ServerInfoOutput>()(raw["server.info"]({}).pipe(Effect.mapError(mapClientError)))
 
-const EndpointServerPair = (raw: RawClient["server.server"]) => () =>
-  preserveEffect<ServerPairOutput>()(raw["server.pair"]({}).pipe(Effect.mapError(mapClientError)))
+const EndpointServerPair = (raw: RawClient["server.server"]) => (input?: ServerPairInput) =>
+  preserveEffect<ServerPairOutput>()(
+    raw["server.pair"]({ query: { role: input?.["role"], deviceId: input?.["deviceId"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
 
 const EndpointServerConnect = (raw: RawClient["server.server"]) => (input: ServerConnectInput) =>
   preserveEffect<ServerConnectOutput>()(
-    raw["server.connect"]({ params: { code: input["code"] } }).pipe(Effect.mapError(mapClientError)),
+    raw["server.connect"]({
+      params: { code: input["code"] },
+      query: { role: input["role"], deviceId: input["deviceId"] },
+    }).pipe(Effect.mapError(mapClientError)),
   )
 
 const EndpointServerImageModelsList = (raw: RawClient["server.server"]) => () =>
@@ -790,6 +808,35 @@ const EndpointSessionView = (raw: RawClient["server.session"]) => (input: Sessio
     ),
   )
 
+const EndpointSessionControlStatus = (raw: RawClient["server.session"]) => (input: SessionControlStatusInput) =>
+  preserveEffect<SessionControlStatusOutput>()(
+    raw["session.control.status"]({ params: { sessionID: input["sessionID"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointSessionControlClaim = (raw: RawClient["server.session"]) => (input: SessionControlClaimInput) =>
+  preserveEffect<SessionControlClaimOutput>()(
+    raw["session.control.claim"]({ params: { sessionID: input["sessionID"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointSessionControlHeartbeat = (raw: RawClient["server.session"]) => (input: SessionControlHeartbeatInput) =>
+  preserveEffect<SessionControlHeartbeatOutput>()(
+    raw["session.control.heartbeat"]({ params: { sessionID: input["sessionID"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
+const EndpointSessionControlRelease = (raw: RawClient["server.session"]) => (input: SessionControlReleaseInput) =>
+  preserveEffect<SessionControlReleaseOutput>()(
+    raw["session.control.release"]({ params: { sessionID: input["sessionID"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointSessionControlTakeover = (raw: RawClient["server.session"]) => (input: SessionControlTakeoverInput) =>
+  preserveEffect<SessionControlTakeoverOutput>()(
+    raw["session.control.takeover"]({ params: { sessionID: input["sessionID"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
 const adaptGroupSession = (raw: RawClient["server.session"]) => ({
   list: EndpointSessionList(raw),
   create: EndpointSessionCreate(raw),
@@ -831,6 +878,13 @@ const adaptGroupSession = (raw: RawClient["server.session"]) => ({
   },
   environment: EndpointSessionEnvironment(raw),
   view: EndpointSessionView(raw),
+  control: {
+    status: EndpointSessionControlStatus(raw),
+    claim: EndpointSessionControlClaim(raw),
+    heartbeat: EndpointSessionControlHeartbeat(raw),
+    release: EndpointSessionControlRelease(raw),
+    takeover: EndpointSessionControlTakeover(raw),
+  },
 })
 
 const EndpointExperimentalSessionStats =

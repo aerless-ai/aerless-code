@@ -8,6 +8,7 @@ import { Context, Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, OpenApi } from "effect/http-api"
 import {
   ConflictError,
+  ForbiddenError,
   LocationNotFoundError,
   PermissionNotFoundError,
   PermissionSavedNotFoundError,
@@ -66,7 +67,7 @@ export const makePermissionGroup = <
           resource: Schema.String.pipe(Schema.optional),
         }),
         success: Schema.Struct({ data: PermissionSaved.Info }),
-        error: [PermissionSavedNotFoundError, ConflictError],
+        error: [ForbiddenError, PermissionSavedNotFoundError, ConflictError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "permission.saved.update",
@@ -118,7 +119,7 @@ export const makePermissionGroup = <
       HttpApiEndpoint.get("session.permission.list", "/api/session/:sessionID/permission", {
         params: { sessionID: Session.ID },
         success: Schema.Struct({ data: Schema.Array(Permission.Request) }),
-        error: [SessionNotFoundError, LocationNotFoundError],
+        error: [ForbiddenError, SessionNotFoundError, LocationNotFoundError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.permission.list",
@@ -131,7 +132,7 @@ export const makePermissionGroup = <
       HttpApiEndpoint.get("session.permission.get", "/api/session/:sessionID/permission/:requestID", {
         params: { sessionID: Session.ID, requestID: Permission.ID },
         success: Schema.Struct({ data: Permission.Request }),
-        error: [SessionNotFoundError, PermissionNotFoundError],
+        error: [ForbiddenError, SessionNotFoundError, PermissionNotFoundError],
       })
         .middleware(sessionLocationMiddleware)
         .annotateMerge(
@@ -150,7 +151,7 @@ export const makePermissionGroup = <
           message: Schema.String.pipe(Schema.optional),
         }),
         success: HttpApiSchema.NoContent,
-        error: [SessionNotFoundError, PermissionNotFoundError],
+        error: [ForbiddenError, SessionNotFoundError, PermissionNotFoundError],
       })
         .middleware(sessionLocationMiddleware)
         .annotateMerge(

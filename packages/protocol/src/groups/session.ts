@@ -14,6 +14,7 @@ import { Context, Schema, SchemaGetter, Struct } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, OpenApi } from "effect/http-api"
 import {
   ConflictError,
+  ForbiddenError,
   LocationNotFoundError,
   CommandExecutionError,
   CommandNotFoundError,
@@ -111,6 +112,30 @@ const BooleanFromString = Schema.Literals(["true", "false"]).pipe(
 export const SessionsCursor = Session.ListCursor
 export type SessionsCursor = Session.ListCursor
 
+export const SessionControlRole = Schema.Literals(["controller", "viewer"]).annotate({
+  identifier: "Session.Control.Role",
+})
+export const SessionControlDevice = Schema.Struct({
+  clientID: Schema.String,
+  role: SessionControlRole,
+  expiresAt: Schema.Number,
+  generation: Schema.Int,
+}).annotate({ identifier: "Session.Control.Device" })
+export const SessionControlStatus = Schema.Struct({
+  controller: Schema.optional(Schema.String),
+  generation: Schema.Int,
+  devices: Schema.Array(SessionControlDevice),
+  /** The caller's paired role, which is independent of who currently holds the lease. */
+  role: Schema.optional(SessionControlRole),
+  clientID: Schema.optional(Schema.String),
+}).annotate({ identifier: "Session.Control.Status" })
+export const SessionControlLease = Schema.Struct({
+  generation: Schema.Int,
+  expiresAt: Schema.Number,
+  /** A controller token for a viewer that claimed or took over control. */
+  token: Schema.optional(Schema.String),
+}).annotate({ identifier: "Session.Control.Lease" })
+
 export const SessionsQuery = Schema.Struct({
   limit: Schema.NumberFromString.pipe(Schema.decodeTo(PositiveInt), Schema.optional).annotate({
     description: "Maximum number of sessions to return. Defaults to the newest 50 sessions.",
@@ -150,7 +175,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
             next: Session.ListCursor.pipe(Schema.optional),
           }),
         }).annotate({ identifier: "SessionsResponse" }),
-        error: [InvalidCursorError, InvalidRequestError],
+        error: [ForbiddenError, InvalidCursorError, InvalidRequestError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.list",
@@ -214,7 +239,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           }),
         }),
         success: Schema.Struct({ data: PublicSessionInfo }),
-        error: SessionNotFoundError,
+        error: [SessionNotFoundError, ForbiddenError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.create",
@@ -232,7 +257,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           location: Location.PublicRef.pipe(Schema.optional),
         }),
         success: Schema.Struct({ data: PublicSessionInfo }),
-        error: [ConflictError, SessionNotFoundError],
+        error: [ForbiddenError, ConflictError, SessionNotFoundError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "experimental.session.import",
@@ -251,7 +276,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           }),
         }),
         success: Schema.Struct({ data: PublicSessionTransfer }),
-        error: [SessionNotFoundError, UnknownError],
+        error: [ForbiddenError, SessionNotFoundError, UnknownError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "experimental.session.export",
@@ -276,7 +301,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
       HttpApiEndpoint.get("session.get", "/api/session/:sessionID", {
         params: { sessionID: Session.ID },
         success: Schema.Struct({ data: PublicSessionInfo }),
-        error: SessionNotFoundError,
+        error: [SessionNotFoundError, ForbiddenError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.get",
@@ -289,7 +314,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
       HttpApiEndpoint.delete("session.remove", "/api/session/:sessionID", {
         params: { sessionID: Session.ID },
         success: HttpApiSchema.NoContent,
-        error: SessionNotFoundError,
+        error: [SessionNotFoundError, ForbiddenError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.remove",
@@ -303,7 +328,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
         params: { sessionID: Session.ID },
         payload: Schema.Struct({ before: SessionMessage.ID.pipe(Schema.optional) }),
         success: Schema.Struct({ data: PublicSessionInfo }),
-        error: [SessionNotFoundError, MessageNotFoundError, InvalidRequestError],
+        error: [ForbiddenError, SessionNotFoundError, MessageNotFoundError, InvalidRequestError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.fork",
@@ -318,7 +343,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
         params: { sessionID: Session.ID },
         payload: Schema.Struct({ agent: Agent.ID }),
         success: HttpApiSchema.NoContent,
-        error: SessionNotFoundError,
+        error: [SessionNotFoundError, ForbiddenError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.switchAgent",
@@ -332,7 +357,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
         params: { sessionID: Session.ID },
         payload: Schema.Struct({ model: Model.Ref }),
         success: HttpApiSchema.NoContent,
-        error: SessionNotFoundError,
+        error: [SessionNotFoundError, ForbiddenError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.switchModel",
@@ -354,7 +379,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           }),
         }),
         success: HttpApiSchema.NoContent,
-        error: [SessionNotFoundError, LocationNotFoundError],
+        error: [ForbiddenError, SessionNotFoundError, LocationNotFoundError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.update",
@@ -368,7 +393,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
         params: { sessionID: Session.ID },
         payload: Schema.Struct({ ...Location.PublicRef.fields, delivery: SessionInbox.Delivery.pipe(Schema.optional) }),
         success: HttpApiSchema.NoContent,
-        error: [SessionNotFoundError, InvalidRequestError],
+        error: [ForbiddenError, SessionNotFoundError, InvalidRequestError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.move",
@@ -398,7 +423,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           }),
         }),
         success: Schema.Struct({ data: SessionInbox.User }),
-        error: [ConflictError, InvalidRequestError, SessionNotFoundError],
+        error: [ForbiddenError, ConflictError, InvalidRequestError, SessionNotFoundError],
       })
         .middleware(sessionLocationMiddleware)
         .annotateMerge(
@@ -422,7 +447,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           delivery: SessionInbox.Delivery.pipe(Schema.optional),
         }),
         success: HttpApiSchema.NoContent,
-        error: [SessionNotFoundError, CommandNotFoundError, CommandExecutionError],
+        error: [ForbiddenError, SessionNotFoundError, CommandNotFoundError, CommandExecutionError],
       })
         .middleware(sessionLocationMiddleware)
         .annotateMerge(
@@ -442,7 +467,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           resume: Schema.Boolean.pipe(Schema.optional),
         }),
         success: HttpApiSchema.NoContent,
-        error: [SessionNotFoundError, SkillNotFoundError],
+        error: [ForbiddenError, SessionNotFoundError, SkillNotFoundError],
       })
         .middleware(sessionLocationMiddleware)
         .annotateMerge(
@@ -477,7 +502,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           }),
         }),
         success: Schema.Struct({ data: SessionInbox.Synthetic }),
-        error: [ConflictError, SessionNotFoundError],
+        error: [ForbiddenError, ConflictError, SessionNotFoundError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.synthetic",
@@ -495,7 +520,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           command: Schema.String,
         }),
         success: HttpApiSchema.NoContent,
-        error: SessionNotFoundError,
+        error: [SessionNotFoundError, ForbiddenError],
       })
         .middleware(sessionLocationMiddleware)
         .annotateMerge(
@@ -515,7 +540,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           delivery: SessionInbox.Delivery.pipe(Schema.optional),
         }),
         success: Schema.Struct({ data: SessionInbox.Compaction }),
-        error: [ConflictError, SessionNotFoundError],
+        error: [ForbiddenError, ConflictError, SessionNotFoundError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.compact",
@@ -529,7 +554,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
       HttpApiEndpoint.post("session.wait", "/api/experimental/session/:sessionID/wait", {
         params: { sessionID: Session.ID },
         success: HttpApiSchema.NoContent,
-        error: [SessionNotFoundError, ServiceUnavailableError],
+        error: [ForbiddenError, SessionNotFoundError, ServiceUnavailableError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "experimental.session.wait",
@@ -544,7 +569,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
         params: { sessionID: Session.ID },
         payload: Schema.Struct({ messageID: SessionMessage.ID, files: Schema.Boolean.pipe(Schema.optional) }),
         success: Schema.Struct({ data: Session.Revert }),
-        error: [MessageNotFoundError, SessionNotFoundError, SessionBusyError, UnknownError],
+        error: [ForbiddenError, MessageNotFoundError, SessionNotFoundError, SessionBusyError, UnknownError],
       })
         .middleware(sessionLocationMiddleware)
         .annotateMerge(
@@ -559,7 +584,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
       HttpApiEndpoint.delete("session.revert.clear", "/api/session/:sessionID/revert", {
         params: { sessionID: Session.ID },
         success: HttpApiSchema.NoContent,
-        error: [SessionNotFoundError, SessionBusyError, UnknownError],
+        error: [ForbiddenError, SessionNotFoundError, SessionBusyError, UnknownError],
       })
         .middleware(sessionLocationMiddleware)
         .annotateMerge(OpenApi.annotations({ identifier: "session.revert.clear", summary: "Clear staged revert" })),
@@ -568,14 +593,14 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
       HttpApiEndpoint.post("session.revert.commit", "/api/session/:sessionID/revert/commit", {
         params: { sessionID: Session.ID },
         success: HttpApiSchema.NoContent,
-        error: [SessionNotFoundError, SessionBusyError],
+        error: [ForbiddenError, SessionNotFoundError, SessionBusyError],
       }).annotateMerge(OpenApi.annotations({ identifier: "session.revert.commit", summary: "Commit staged revert" })),
     )
     .add(
       HttpApiEndpoint.get("session.context", "/api/session/:sessionID/context", {
         params: { sessionID: Session.ID },
         success: Schema.Struct({ data: Schema.Array(PublicSessionMessage) }),
-        error: [SessionNotFoundError, UnknownError],
+        error: [ForbiddenError, SessionNotFoundError, UnknownError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.context",
@@ -599,7 +624,14 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           }),
         }),
         success: Schema.Struct({ data: Schema.Array(FileDiff.Info) }),
-        error: [InvalidRequestError, MessageNotFoundError, SessionNotFoundError, UnknownError, LocationNotFoundError],
+        error: [
+          ForbiddenError,
+          InvalidRequestError,
+          MessageNotFoundError,
+          SessionNotFoundError,
+          UnknownError,
+          LocationNotFoundError,
+        ],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.diff",
@@ -613,7 +645,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
       HttpApiEndpoint.get("session.inbox.list", "/api/session/:sessionID/inbox", {
         params: { sessionID: Session.ID },
         success: Schema.Struct({ data: Schema.Array(PublicInboxInfo) }),
-        error: SessionNotFoundError,
+        error: [SessionNotFoundError, ForbiddenError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.inbox.list",
@@ -627,7 +659,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
       HttpApiEndpoint.delete("session.inbox.cancel", "/api/session/:sessionID/inbox/:inboxID", {
         params: { sessionID: Session.ID, inboxID: SessionMessage.ID },
         success: HttpApiSchema.NoContent,
-        error: SessionNotFoundError,
+        error: [SessionNotFoundError, ForbiddenError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.inbox.cancel",
@@ -641,7 +673,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
         params: { sessionID: Session.ID, inboxID: SessionMessage.ID },
         payload: Schema.Struct({ delivery: SessionInbox.Delivery }),
         success: HttpApiSchema.NoContent,
-        error: [ConflictError, SessionNotFoundError],
+        error: [ForbiddenError, ConflictError, SessionNotFoundError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.inbox.update",
@@ -657,7 +689,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
         {
           params: { sessionID: Session.ID },
           success: Schema.Struct({ data: Schema.Array(InstructionEntry.Info) }),
-          error: SessionNotFoundError,
+          error: [SessionNotFoundError, ForbiddenError],
         },
       ).annotateMerge(
         OpenApi.annotations({
@@ -675,7 +707,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           params: { sessionID: Session.ID, key: InstructionEntry.Key },
           payload: Schema.Struct({ value: Schema.Json }),
           success: HttpApiSchema.NoContent,
-          error: [SessionNotFoundError, InstructionEntry.ValueTooLargeError],
+          error: [ForbiddenError, SessionNotFoundError, InstructionEntry.ValueTooLargeError],
         },
       ).annotateMerge(
         OpenApi.annotations({
@@ -693,7 +725,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
         {
           params: { sessionID: Session.ID, key: InstructionEntry.Key },
           success: HttpApiSchema.NoContent,
-          error: SessionNotFoundError,
+          error: [SessionNotFoundError, ForbiddenError],
         },
       ).annotateMerge(
         OpenApi.annotations({
@@ -711,7 +743,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           // Same `tokens` and `cost` an assistant message reports for a step.
           data: Schema.Struct({ text: Schema.String, tokens: TokenUsage.Info, cost: Money.USD }),
         }).annotate({ identifier: "SessionGenerateResponse" }),
-        error: [SessionNotFoundError, ServiceUnavailableError],
+        error: [ForbiddenError, SessionNotFoundError, ServiceUnavailableError],
       })
         .middleware(sessionLocationMiddleware)
         .annotateMerge(
@@ -737,7 +769,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
         success: HttpApiSchema.StreamSse({
           data: Schema.Union([SessionEvent.Durable, EventLog.Synced]).annotate({ identifier: "SessionLogItem" }),
         }),
-        error: SessionNotFoundError,
+        error: [SessionNotFoundError, ForbiddenError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "experimental.session.log",
@@ -761,7 +793,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
             description: "Whether an active execution owned by this OpenCode process was interrupted.",
           }),
         }).annotate({ identifier: "SessionInterruptResponse" }),
-        error: SessionNotFoundError,
+        error: [SessionNotFoundError, ForbiddenError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.interrupt",
@@ -775,7 +807,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
       HttpApiEndpoint.post("session.background", "/api/session/:sessionID/background", {
         params: { sessionID: Session.ID },
         success: HttpApiSchema.NoContent,
-        error: SessionNotFoundError,
+        error: [SessionNotFoundError, ForbiddenError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.background",
@@ -789,7 +821,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
       HttpApiEndpoint.get("session.message", "/api/session/:sessionID/message/:messageID", {
         params: { sessionID: Session.ID, messageID: SessionMessage.ID },
         success: Schema.Struct({ data: PublicSessionMessage }),
-        error: [SessionNotFoundError, MessageNotFoundError],
+        error: [ForbiddenError, SessionNotFoundError, MessageNotFoundError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.message.get",
@@ -802,7 +834,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
       HttpApiEndpoint.get("session.form.list", "/api/session/:sessionID/form", {
         params: { sessionID: Schema.String },
         success: Schema.Struct({ data: Schema.Array(Form.Info) }),
-        error: SessionNotFoundError,
+        error: [SessionNotFoundError, ForbiddenError],
       })
         .middleware(formLocationMiddleware)
         .annotateMerge(
@@ -818,7 +850,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
         params: { sessionID: Schema.String },
         payload: FormCreatePayload,
         success: Schema.Struct({ data: Form.Info }),
-        error: [SessionNotFoundError, ConflictError, InvalidRequestError],
+        error: [ForbiddenError, SessionNotFoundError, ConflictError, InvalidRequestError],
       })
         .middleware(formLocationMiddleware)
         .annotateMerge(
@@ -833,7 +865,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
       HttpApiEndpoint.get("session.form.get", "/api/session/:sessionID/form/:formID", {
         params: { sessionID: Schema.String, formID: Form.ID },
         success: Schema.Struct({ data: Form.Detail }),
-        error: [SessionNotFoundError, FormNotFoundError],
+        error: [ForbiddenError, SessionNotFoundError, FormNotFoundError],
       })
         .middleware(formLocationMiddleware)
         .annotateMerge(
@@ -849,7 +881,13 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
         params: { sessionID: Schema.String, formID: Form.ID },
         payload: Form.Reply,
         success: HttpApiSchema.NoContent,
-        error: [SessionNotFoundError, FormAlreadySettledError, FormInvalidAnswerError, FormNotFoundError],
+        error: [
+          ForbiddenError,
+          SessionNotFoundError,
+          FormAlreadySettledError,
+          FormInvalidAnswerError,
+          FormNotFoundError,
+        ],
       })
         .middleware(formLocationMiddleware)
         .annotateMerge(
@@ -869,7 +907,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           }),
         }),
         success: HttpApiSchema.NoContent,
-        error: [SessionNotFoundError, FormAlreadySettledError, FormNotFoundError],
+        error: [ForbiddenError, SessionNotFoundError, FormAlreadySettledError, FormNotFoundError],
       })
         .middleware(formLocationMiddleware)
         .annotateMerge(
@@ -885,7 +923,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
         params: { sessionID: Session.ID },
         payload: Schema.Struct({ variables: Schema.Record(Schema.String, Schema.String) }),
         success: HttpApiSchema.NoContent,
-        error: SessionNotFoundError,
+        error: [SessionNotFoundError, ForbiddenError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.environment",
@@ -899,7 +937,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
         params: { sessionID: Session.ID },
         payload: Schema.Struct({ idle: DateTimeUtcFromMillis }),
         success: HttpApiSchema.NoContent,
-        error: SessionNotFoundError,
+        error: [SessionNotFoundError, ForbiddenError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.view",
@@ -907,6 +945,82 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           description: "Mark the idle transition observed by the viewer as viewed.",
         }),
       ),
+    )
+    .add(
+      HttpApiEndpoint.get("session.control.status", "/api/session/:sessionID/control", {
+        params: { sessionID: Session.ID },
+        success: SessionControlStatus,
+        error: [ForbiddenError, SessionNotFoundError],
+      })
+        .middleware(sessionLocationMiddleware)
+        .annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.control.status",
+            summary: "Get session control",
+            description: "The controller lease, connected devices and the caller's role for a session.",
+          }),
+        ),
+    )
+    .add(
+      HttpApiEndpoint.post("session.control.claim", "/api/session/:sessionID/control/claim", {
+        params: { sessionID: Session.ID },
+        success: SessionControlLease,
+        error: [ForbiddenError, SessionNotFoundError, ConflictError],
+      })
+        .middleware(sessionLocationMiddleware)
+        .annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.control.claim",
+            summary: "Claim session control",
+            description: "Take the controller lease when nobody holds it, or renew it as its holder.",
+          }),
+        ),
+    )
+    .add(
+      HttpApiEndpoint.post("session.control.heartbeat", "/api/session/:sessionID/control/heartbeat", {
+        params: { sessionID: Session.ID },
+        success: SessionControlLease,
+        error: [ForbiddenError, SessionNotFoundError, ConflictError],
+      })
+        .middleware(sessionLocationMiddleware)
+        .annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.control.heartbeat",
+            summary: "Renew session presence",
+            description: "Renew this device's lease or viewer seat. Clients send this every ten seconds.",
+          }),
+        ),
+    )
+    .add(
+      HttpApiEndpoint.post("session.control.release", "/api/session/:sessionID/control/release", {
+        params: { sessionID: Session.ID },
+        success: HttpApiSchema.NoContent,
+        error: [ForbiddenError, SessionNotFoundError],
+      })
+        .middleware(sessionLocationMiddleware)
+        .annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.control.release",
+            summary: "Release session control",
+            description: "Give up this device's controller lease or viewer seat.",
+          }),
+        ),
+    )
+    .add(
+      HttpApiEndpoint.post("session.control.takeover", "/api/session/:sessionID/control/takeover", {
+        params: { sessionID: Session.ID },
+        success: SessionControlLease,
+        error: [ForbiddenError, SessionNotFoundError, ConflictError],
+      })
+        .middleware(sessionLocationMiddleware)
+        .annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.control.takeover",
+            summary: "Take over session control",
+            description:
+              "Replace the current controller, increment the control generation and return a controller token.",
+          }),
+        ),
     )
     .annotateMerge(
       OpenApi.annotations({

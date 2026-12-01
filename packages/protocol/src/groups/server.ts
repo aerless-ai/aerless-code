@@ -21,11 +21,22 @@ export const ServerInfo = Schema.Struct({
 }).annotate({ identifier: "ServerInfo" })
 export type ServerInfo = typeof ServerInfo.Type
 
+export const PairingRole = Schema.Literals(["controller", "viewer"]).annotate({ identifier: "PairingRole" })
+export type PairingRole = typeof PairingRole.Type
+
 export const PairingCode = Schema.Struct({
   code: Schema.String,
   expires_in: Schema.Int,
+  role: PairingRole,
+  deviceId: Schema.String,
 }).annotate({ identifier: "PairingCode" })
 export type PairingCode = typeof PairingCode.Type
+
+export const PairingRequest = Schema.Struct({
+  role: Schema.optional(PairingRole),
+  deviceId: Schema.optional(Schema.String),
+}).annotate({ identifier: "PairingRequest" })
+export type PairingRequest = typeof PairingRequest.Type
 
 export const PairingSession = Schema.Struct({
   token: Schema.String,
@@ -64,6 +75,7 @@ export const ServerGroup = HttpApiGroup.make("server.server")
   )
   .add(
     HttpApiEndpoint.post("server.pair", "/api/pair", {
+      query: PairingRequest,
       success: PairingCode,
     }).annotateMerge(
       OpenApi.annotations({
@@ -76,6 +88,10 @@ export const ServerGroup = HttpApiGroup.make("server.server")
   .add(
     HttpApiEndpoint.get("server.connect", PAIRING_CONNECT_PATH, {
       params: { code: Schema.String },
+      query: Schema.Struct({
+        role: Schema.optional(PairingRole),
+        deviceId: Schema.optional(Schema.String),
+      }),
       success: PairingSession,
       error: UnauthorizedError,
     }).annotateMerge(
