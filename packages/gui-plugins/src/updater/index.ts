@@ -1,8 +1,13 @@
 import { builtinCatalog } from "@opencode/plugin/gui/builtin"
-import { Plugin } from "@opencode/plugin/gui"
+import { Plugin, Store } from "@opencode/plugin/gui"
+import { Schema } from "effect"
 import en from "./i18n/en"
 
 export default Plugin.define({
+  stores: {
+    // Notice ids and `version:<x.y.z>` prompts the user already saw or dismissed.
+    dismissed: Store.global(Schema.Array(Schema.String), []),
+  },
   i18n: builtinCatalog({
     en,
     am: () => import("./i18n/am"),
