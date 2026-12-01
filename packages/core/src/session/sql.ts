@@ -127,6 +127,28 @@ export const SessionPartTable = sqliteTable(
   ],
 )
 
+export const SessionControlTable = sqliteTable(
+  "session_control",
+  {
+    session_id: text()
+      .$type<SessionSchema.ID>()
+      .notNull()
+      .references(() => SessionTable.id, { onDelete: "cascade" }),
+    client_id: text().notNull(),
+    role: text().$type<"controller" | "viewer">().notNull(),
+    expires_at: integer().notNull(),
+    generation: integer().notNull().default(0),
+    ...Timestamps,
+  },
+  (table) => [
+    primaryKey({ columns: [table.session_id, table.client_id] }),
+    index("session_control_expires_idx").on(table.expires_at),
+    uniqueIndex("session_control_controller_idx")
+      .on(table.session_id)
+      .where(sql`${table.role} = 'controller'`),
+  ],
+)
+
 export const SessionInboxTable = sqliteTable(
   "session_inbox",
   {

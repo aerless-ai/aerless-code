@@ -6,16 +6,21 @@ import { SessionTransfer } from "@opencode/core/session/transfer"
 import { InstructionEntry } from "@opencode/core/session/instruction-entry"
 import { Form } from "@opencode/core/form"
 import { DateTime, Effect, Stream } from "effect"
-import { HttpServerResponse } from "effect/http"
+import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApiBuilder, HttpApiSchema } from "effect/http-api"
 import { SessionMediaMessageResponse } from "@opencode/protocol/groups/message"
 import { SessionMediaInboxResponse } from "@opencode/protocol/groups/session"
 import { Api } from "../api"
+import { callerFromRequest } from "../control-request"
+import { SessionControl } from "@opencode/core/session/control"
+import { Bus } from "@opencode/core/bus"
+import { Database } from "@opencode/core/database/database"
 import { wantsMediaRefs } from "../media-uri"
 import {
   ConflictError,
   CommandExecutionError,
   CommandNotFoundError,
+  ForbiddenError,
   FormAlreadySettledError,
   FormInvalidAnswerError,
   FormNotFoundError,
@@ -40,6 +45,14 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
     const transfer = yield* SessionTransfer.Service
     const instructions = yield* InstructionEntry.Service
     const instances = yield* Instance.Service
+    const control = SessionControl.make((yield* Database.Service).db, yield* Bus.Service)
+    const caller = Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest
+      const result = callerFromRequest(request)
+      if (result.type === "none") return yield* new ForbiddenError({ message: "Authentication required" })
+      return result.caller
+    })
+    const controlConflict = (error: SessionControl.Conflict) => new ConflictError({ message: error.message })
     const requireSession = (sessionID: Session.ID) =>
       session.get(sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
     const requireOwnedForm = Effect.fnUntraced(function* (sessionID: Form.Info["sessionID"], formID: Form.ID) {
@@ -180,6 +193,92 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
             .view({ sessionID: ctx.params.sessionID, idle: DateTime.toEpochMillis(ctx.payload.idle) })
             .pipe(Effect.catchTag("Session.NotFoundError", missingSession))
           return HttpApiSchema.NoContent.make()
+        }),
+      )
+      .handle(
+        "session.control.status",
+        Effect.fn(function* (ctx) {
+          const current = yield* caller
+          // Read-only: opening a session never registers, joins or demotes a device.
+          const status = yield* control.status(ctx.params.sessionID)
+          return {
+            controller: status.controller?.clientID,
+            generation: status.generation,
+            devices: status.devices,
+            role: current.identity.role,
+            clientID: current.clientID,
+          }
+        }),
+      )
+      .handle(
+        "session.control.claim",
+        Effect.fn(function* (ctx) {
+          const current = yield* caller
+          if (current.identity.role !== "controller")
+            return yield* new ForbiddenError({
+              message: "A view-only device cannot take control; pair again as a controller",
+            })
+          if (!current.clientID)
+            return yield* new ForbiddenError({ message: "A device id is required to claim control" })
+          const device = yield* control
+            .claim(ctx.params.sessionID, current.clientID)
+            .pipe(Effect.catchTag("SessionControl.Conflict", controlConflict))
+          return { generation: device.generation, expiresAt: device.expiresAt }
+        }),
+      )
+      .handle(
+        "session.control.heartbeat",
+        Effect.fn(function* (ctx) {
+          const current = yield* caller
+          if (current.identity.role !== "controller")
+            return yield* new ForbiddenError({ message: "A view-only device has no control lease to renew" })
+          if (!current.clientID)
+            return yield* new ForbiddenError({ message: "A device id is required to renew control" })
+          const device = yield* control
+            .heartbeat(ctx.params.sessionID, current.clientID)
+            .pipe(Effect.catchTag("SessionControl.Conflict", controlConflict))
+          return { generation: device.generation, expiresAt: device.expiresAt }
+        }),
+      )
+      .handle(
+        "session.control.presence",
+        Effect.fn(function* (ctx) {
+          const current = yield* caller
+          if (current.identity.role !== "viewer")
+            return yield* new ForbiddenError({ message: "Only a view-only device renews viewer presence" })
+          if (!current.clientID) return yield* new ForbiddenError({ message: "A device id is required for presence" })
+          const device = yield* control
+            .presence(ctx.params.sessionID, current.clientID)
+            .pipe(Effect.catchTag("SessionControl.Conflict", controlConflict))
+          return { generation: device.generation, expiresAt: device.expiresAt }
+        }),
+      )
+      .handle(
+        "session.control.release",
+        Effect.fn(function* (ctx) {
+          const current = yield* caller
+          if (current.identity.role !== "controller")
+            return yield* new ForbiddenError({ message: "A view-only device holds no control to release" })
+          if (!current.clientID)
+            return yield* new ForbiddenError({ message: "A device id is required to release control" })
+          yield* control.release(ctx.params.sessionID, current.clientID)
+          return HttpApiSchema.NoContent.make()
+        }),
+      )
+      .handle(
+        "session.control.takeover",
+        Effect.fn(function* (ctx) {
+          const current = yield* caller
+          if (current.identity.role !== "controller")
+            return yield* new ForbiddenError({
+              message: "A view-only device cannot take control; pair again as a controller",
+            })
+          if (!current.clientID)
+            return yield* new ForbiddenError({ message: "A device id is required to take control" })
+          const device = yield* control
+            .takeover(ctx.params.sessionID, current.clientID)
+            .pipe(Effect.catchTag("SessionControl.Conflict", controlConflict))
+          return { generation: device.generation, expiresAt: device.expiresAt }
         }),
       )
       .handle(

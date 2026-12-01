@@ -20,8 +20,13 @@ export class EncodingError extends Schema.TaggedError<EncodingError>()("EventFee
 
 export type Error = SubscriberOverflowError | EncodingError
 
+export type Filter = (event: OpenCodeEvent) => boolean
+
 export interface Interface {
-  readonly subscribe: (types?: ReadonlyArray<string>) => Effect.Effect<Stream.Stream<string, Error>, never, Scope.Scope>
+  readonly subscribe: (
+    types?: ReadonlyArray<string>,
+    filter?: Filter,
+  ) => Effect.Effect<Stream.Stream<string, Error>, never, Scope.Scope>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/server/EventFeed") {}
@@ -36,7 +41,10 @@ export const make = Effect.fn("EventFeed.make")(function* (
 ) {
   const capacity = options?.capacity ?? SubscriberCapacity
   const render = options?.encode ?? frame
-  const subscribers = new Map<Queue.Queue<string, Error>, ReadonlySet<string> | undefined>()
+  const subscribers = new Map<
+    Queue.Queue<string, Error>,
+    { readonly types: ReadonlySet<string> | undefined; readonly filter: Filter | undefined }
+  >()
 
   const fail = (error: Error) =>
     Effect.sync(() => {
@@ -48,8 +56,9 @@ export const make = Effect.fn("EventFeed.make")(function* (
   const publish = Effect.fnUntraced(function* (event: Event.Payload) {
     if (!isOpenCodeEvent(event)) return
     let encoded: string | undefined
-    for (const [subscriber, types] of subscribers) {
+    for (const [subscriber, { types, filter }] of subscribers) {
       if (types && !types.has(event.type)) continue
+      if (filter && !filter(event)) continue
       encoded ??= yield* Effect.try({
         try: () => render(event),
         catch: (cause) => new EncodingError({ eventID: event.id, eventType: event.type, cause }),
@@ -73,10 +82,12 @@ export const make = Effect.fn("EventFeed.make")(function* (
   yield* Effect.addFinalizer(() => unsubscribe)
 
   return Service.of({
-    subscribe: (types) =>
+    subscribe: (types, filter) =>
       Effect.acquireRelease(
         Queue.dropping<string, Error>(capacity).pipe(
-          Effect.tap((queue) => Effect.sync(() => subscribers.set(queue, types?.length ? new Set(types) : undefined))),
+          Effect.tap((queue) =>
+            Effect.sync(() => subscribers.set(queue, { types: types?.length ? new Set(types) : undefined, filter })),
+          ),
         ),
         (queue) =>
           Effect.sync(() => subscribers.delete(queue)).pipe(Effect.andThen(Queue.shutdown(queue)), Effect.asVoid),

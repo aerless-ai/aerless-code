@@ -1,7 +1,9 @@
 export * as ServerAuth from "./auth"
 
 import { Context, Layer, Option, Redacted } from "effect"
-import { createHmac, timingSafeEqual } from "node:crypto"
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
+
+export type Role = "controller" | "viewer"
 
 export type DecodedCredentials = {
   readonly username: string
@@ -11,6 +13,13 @@ export type DecodedCredentials = {
 export type Info = {
   readonly password: Option.Option<string>
   readonly username: string
+}
+
+export type Session = {
+  readonly role: Role
+  /** Absent only for tokens issued before roles existed. */
+  readonly deviceId: string | undefined
+  readonly expires: number
 }
 
 export const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60
@@ -36,22 +45,42 @@ export function authorized(credentials: DecodedCredentials, config: Info) {
   return password === config.password.value || verifySession(password, config)
 }
 
+export function deviceId(input?: string) {
+  if (input && /^[A-Za-z0-9_-]{1,64}$/.test(input)) return input
+  return randomBytes(12).toString("base64url")
+}
+
 // Sessions are signed with a key derived from the server password, so rotating the password revokes every session.
-export function issueSession(config: Info, now = Date.now()) {
+// The payload is `expires.role.deviceId`; two-part tokens from older releases decode as controller sessions.
+export function issueSession(
+  config: Info,
+  now = Date.now(),
+  input: { readonly role?: Role; readonly deviceId?: string } = {},
+) {
   if (Option.isNone(config.password)) return
   const expires = String(Math.floor(now / 1000) + SESSION_TTL_SECONDS)
-  return `${expires}.${sign(config.password.value, expires)}`
+  const payload = `${expires}.${input.role ?? "controller"}.${deviceId(input.deviceId)}`
+  return `${payload}.${sign(config.password.value, payload)}`
 }
 
 export function verifySession(token: string, config: Info, now = Date.now()) {
-  if (Option.isNone(config.password)) return false
+  return sessionFromToken(token, config, now) !== undefined
+}
+
+export function sessionFromToken(token: string, config: Info, now = Date.now()): Session | undefined {
+  if (Option.isNone(config.password)) return
   const parts = token.split(".")
-  if (parts.length !== 2) return false
+  if (parts.length !== 2 && parts.length !== 4) return
   const expires = Number(parts[0])
-  if (!Number.isSafeInteger(expires) || expires * 1000 <= now) return false
-  const expected = Buffer.from(sign(config.password.value, parts[0]))
-  const actual = Buffer.from(parts[1])
-  return actual.length === expected.length && timingSafeEqual(actual, expected)
+  if (!Number.isSafeInteger(expires) || expires * 1000 <= now) return
+  const payload = parts.slice(0, -1).join(".")
+  const expected = Buffer.from(sign(config.password.value, payload))
+  const actual = Buffer.from(parts[parts.length - 1]!)
+  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return
+  if (parts.length === 2) return { role: "controller", deviceId: undefined, expires }
+  const role = parts[1]
+  if (role !== "controller" && role !== "viewer") return
+  return { role, deviceId: parts[2], expires }
 }
 
 // Browsers share cookies across ports on the same host, so the name carries the port to keep local servers apart.

@@ -28,18 +28,20 @@ export default Runtime.handler(
     const directory = Option.getOrUndefined(input.directory)
     if (directory)
       yield* Effect.tryPromise(() => client.location.get({ location: { directory: path.resolve(directory) } }))
-    const pairing = yield* Effect.tryPromise(() => client.server.pair())
+    const role = input.viewOnly ? "viewer" : "controller"
+    const pairing = yield* Effect.tryPromise(() => client.server.pair({ role }))
     const url = new URL(endpoint.url)
     url.hostname = "localhost"
-    const link = new URL(`/auth/connect/${pairing.code}`, url).href
+    const link = new URL(`/auth/connect/${pairing.code}`, url)
+    link.searchParams.set("role", role)
     process.stdout.write(
       [
         "",
-        `  Aerless web interface: ${link}`,
+        `  Aerless web interface: ${link.href}`,
         `  The link works once and expires in ${Math.round(pairing.expires_in / 60)} minutes; the browser stays signed in.`,
         "",
       ].join(EOL) + EOL,
     )
-    if (input.open) yield* openUrl(link)
+    if (input.open) yield* openUrl(link.href)
   }),
 )

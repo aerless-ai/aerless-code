@@ -28,8 +28,13 @@ export default Runtime.handler(
     const endpoint = yield* Service.ensure(yield* ServiceConfig.options())
     const client = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) })
     const urls = yield* pairingURLs(client, input)
-    const pairing = yield* Effect.tryPromise(() => client.server.pair())
-    const link = (url: string) => new URL(`/auth/connect/${pairing.code}`, url).href
+    const role = input.viewOnly ? "viewer" : "controller"
+    const pairing = yield* Effect.tryPromise(() => client.server.pair({ role }))
+    const link = (url: string) => {
+      const value = new URL(`/auth/connect/${pairing.code}`, url)
+      value.searchParams.set("role", role)
+      return value.href
+    }
     // Show localhost, not 127.0.0.1, for this device.
     const local = (url: string) => {
       const u = new URL(url)
@@ -49,9 +54,14 @@ export default Runtime.handler(
           ? [
               "",
               // renderUnicodeCompact separates rows with "\n" on every platform, so splitting on EOL ("\r\n" on Windows) indents only the first row.
-              renderUnicodeCompact(link(remote.find((url) => /^[\d.]+$/.test(new URL(url).hostname)) ?? remote[0]!), {
-                border: 2,
-              })
+              renderUnicodeCompact(
+                JSON.stringify({
+                  code: pairing.code,
+                  urls: [remote.find((url) => /^[\d.]+$/.test(new URL(url).hostname)) ?? remote[0]!],
+                  role,
+                }),
+                { border: 2 },
+              )
                 .split("\n")
                 .map((line) => "  " + line)
                 .join(EOL),
