@@ -51,13 +51,12 @@ describe("session control", () => {
         yield* control.join(sessionID, "viewer-1", "viewer")
         yield* control.join(sessionID, "viewer-2", "viewer")
         yield* control.join(sessionID, "viewer-3", "viewer")
-        yield* control.join(sessionID, "viewer-4", "viewer")
-        return yield* control.join(sessionID, "viewer-5", "viewer").pipe(Effect.flip)
+        return yield* control.join(sessionID, "viewer-4", "viewer").pipe(Effect.flip)
       }),
     )
 
     expect(error._tag).toBe("SessionControl.Conflict")
-    expect(error.message).toContain("4 devices")
+    expect(error.message).toContain("3 viewers")
   })
 
   test("a takeover by a new device never creates a fifth row", async () => {
@@ -79,6 +78,23 @@ describe("session control", () => {
     expect(result.conflict._tag).toBe("SessionControl.Conflict")
     expect(result.status.devices).toHaveLength(4)
     expect(result.status.controller?.clientID).toBe("client-a")
+  })
+
+  test("three viewers fill the viewer seats even before a controller claims", async () => {
+    const sessionID = "ses_control_viewer_only_cap"
+    const error = await run(
+      sessionID,
+      Effect.gen(function* () {
+        const control = SessionControl.make((yield* Database.Service).db, yield* Bus.Service)
+        yield* control.presence(sessionID, "viewer-1")
+        yield* control.presence(sessionID, "viewer-2")
+        yield* control.presence(sessionID, "viewer-3")
+        return yield* control.presence(sessionID, "viewer-4").pipe(Effect.flip)
+      }),
+    )
+
+    expect(error._tag).toBe("SessionControl.Conflict")
+    expect(error.message).toContain("3 viewers")
   })
 
   test("an expired viewer seat is pruned, so a new viewer can join", async () => {

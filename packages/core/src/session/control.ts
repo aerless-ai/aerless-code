@@ -13,6 +13,7 @@ export const LEASE_MS = 30_000
 export const HEARTBEAT_MS = 10_000
 /** One controller and three viewers. */
 export const MAX_DEVICES = 4
+export const MAX_VIEWERS = 3
 
 export type Role = "controller" | "viewer"
 
@@ -140,6 +141,8 @@ export function make(db: Database.Interface["db"], bus: Bus.Interface): Interfac
             message: `This session already has ${MAX_DEVICES} devices. Disconnect one before pairing another.`,
           }),
         )
+      if (!existing && role === "viewer" && current.filter((row) => row.role === "viewer").length >= MAX_VIEWERS)
+        return Effect.fail(new Conflict({ message: `This session already has ${MAX_VIEWERS} viewers.` }))
       const generation = existing?.generation ?? current.reduce((max, row) => Math.max(max, row.generation), 0)
       return upsert(sessionID, clientID, role, generation).pipe(
         Effect.as({ clientID, role, generation, expiresAt: now() + LEASE_MS }),
