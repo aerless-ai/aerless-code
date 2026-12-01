@@ -39,7 +39,10 @@ export type PairingServer = {
   readonly client: {
     readonly server: {
       info(options: { signal: AbortSignal }): Promise<{ readonly urls: readonly string[] }>
-      pair(options: { signal: AbortSignal }): Promise<{ readonly code: string; readonly expires_in: number }>
+      pair(
+        input: { readonly role: "controller" | "viewer" },
+        options: { readonly signal: AbortSignal },
+      ): Promise<{ readonly code: string; readonly expires_in: number }>
     }
   }
 }
@@ -61,6 +64,8 @@ export default function PairingPage(props: {
   }
 
   const [pairingState, setPairingState] = createSignal(createPairingState())
+  // A view-only code pairs a device that can watch but not send prompts or approvals.
+  const [viewOnly, setViewOnly] = createSignal(false)
   const pageView = createMemo(() => viewPairingPage(pairingState()))
   // Each attempt's request and its timeout or retry delay.
   const requests = new Map<number, { controller: AbortController; timer: ReturnType<typeof setTimeout> }>()
@@ -120,7 +125,14 @@ export default function PairingPage(props: {
     }
 
     if (effect.type === "open-dialog") {
-      opened.dialog = dialogs.open(() => <DialogPairing dialog={() => pairingState().dialog} onEvent={dispatch} />)
+      opened.dialog = dialogs.open(() => (
+        <DialogPairing
+          dialog={() => pairingState().dialog}
+          viewOnly={viewOnly}
+          setViewOnly={setViewOnly}
+          onEvent={dispatch}
+        />
+      ))
 
       return
     }
@@ -178,7 +190,8 @@ export default function PairingPage(props: {
 
     if (!server) return failed()
 
-    void server.client.server.pair({ signal: start(attempt, effect.timeoutMs, failed) }).then(
+    const role = untrack(viewOnly) ? "viewer" : "controller"
+    void server.client.server.pair({ role }, { signal: start(attempt, effect.timeoutMs, failed) }).then(
       (pairing) =>
         dispatch({
           type: "code.loaded",
@@ -281,6 +294,8 @@ export default function PairingPage(props: {
 
 function DialogPairing(props: {
   dialog: Accessor<DialogState>
+  viewOnly: Accessor<boolean>
+  setViewOnly: (value: boolean) => void
   onEvent: (event: Extract<PairingEvent, { type: "code.refresh" | "retry" | "tick" | "dialog.closed" }>) => void
 }) {
   const ctx = usePlugin()
@@ -366,7 +381,14 @@ function DialogPairing(props: {
 
   // The QR code carries the remote address as `opencode pair --remote` prints it, {"code","urls"} JSON, which the
   // app's scanner reads. Keyed by its content, so the countdown and a refresh in flight never draw it again.
-  const payload = createMemo(() => ready()?.qr)
+  const payload = createMemo(() => {
+    const current = ready()
+
+    if (!current) return
+    const decoded = JSON.parse(current.qr) as { code: string; urls: string[] }
+
+    return JSON.stringify({ ...decoded, role: props.viewOnly() ? "viewer" : "controller" })
+  })
 
   const qr = createMemo(() => {
     const value = payload()
@@ -471,6 +493,18 @@ function DialogPairing(props: {
             </div>
           </Match>
         </Switch>
+        <label class="flex items-center justify-between gap-3 text-13-regular text-v2-text-text-base">
+          <span>{ctx.t("viewOnly.title")}</span>
+          <input
+            type="checkbox"
+            checked={props.viewOnly()}
+            onChange={(event) => {
+              props.setViewOnly(event.currentTarget.checked)
+              // The code carries the role, so a new choice needs a new code.
+              props.onEvent({ type: "code.refresh" })
+            }}
+          />
+        </label>
         <Show when={copyView().error}>
           <p class="text-text-danger-base" role="alert">
             {ctx.t("copy.error")}

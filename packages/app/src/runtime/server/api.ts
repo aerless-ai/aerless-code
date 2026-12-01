@@ -1,6 +1,7 @@
 import { OpenCode, withMediaRefs, type MediaRequestOptions } from "@opencode/client/promise"
 import type { ServerConnection } from "@/runtime/server/registry"
 import { decode64 } from "@/runtime/persistence/base64"
+import { deviceHeaders } from "./device"
 
 export function authTokenFromCredentials(input: { password: string }) {
   return btoa(`opencode:${input.password}`)
@@ -27,13 +28,17 @@ export function createApiForServer(input: { server: ServerConnection.HttpBase; f
     OpenCode.make({
       baseUrl: input.server.url,
       fetch: input.fetch,
-      headers: input.server.password
-        ? {
-            Authorization: `Basic ${authTokenFromCredentials({
-              password: input.server.password,
-            })}`,
-          }
-        : undefined,
+      headers: {
+        ...(input.server.password
+          ? {
+              Authorization: `Basic ${authTokenFromCredentials({
+                password: input.server.password,
+              })}`,
+            }
+          : {}),
+        // Read on every request, so a claim or takeover is sent with the generation it received.
+        ...deviceHeaders(),
+      } as Record<string, string>,
     }),
   )
 }
