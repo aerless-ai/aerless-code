@@ -33,4 +33,10 @@ export default {
   "web.reset.title": "Reload from server",
   "web.reset.description": "Clear the saved copy of the app and load the server's current version",
   "web.reset.action": "Reload from server",
+  "notice.dismiss": "Dismiss",
+  "notice.open": "Open",
+  "notice.later": "Later",
+  "notice.version.title": "Update available",
+  "notice.version.description": "Aerless Code {{version}} is available. You are on {{current}}.",
+  "notice.version.download": "Download",
 }
