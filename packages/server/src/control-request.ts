@@ -8,22 +8,18 @@ export type Caller = {
   readonly generation: number
 }
 
-export type CallerResult =
-  | { readonly type: "ok"; readonly caller: Caller }
-  /** A header tried to name a different device than the signed token. */
-  | { readonly type: "mismatch" }
-  | { readonly type: "none" }
+export type CallerResult = { readonly type: "ok"; readonly caller: Caller } | { readonly type: "none" }
 
 /**
- * Reads the caller from the request-scoped auth record the authorization middleware wrote. A client id header is
- * accepted only when it matches the signed device id, or when the caller is the local password, which has none.
+ * Reads the caller from the request-scoped auth record the authorization middleware wrote. A signed token's own device
+ * id is always the identity; the header is ignored for it, because the app sends one install-wide id that the token
+ * cannot know. Only a local-password caller, which has no signed device id, takes its id from the header.
  */
 export function callerFromRequest(request: HttpServerRequest.HttpServerRequest): CallerResult {
   const auth = authFor(request)
   if (!auth?.identity) return { type: "none" }
   const identity = auth.identity
   const header = request.headers[CLIENT_ID_HEADER]
-  if (header && identity.deviceId && header !== identity.deviceId) return { type: "mismatch" }
   const parsed = Number(request.headers[CONTROL_GENERATION_HEADER])
   return {
     type: "ok",

@@ -49,8 +49,6 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
     const caller = Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest
       const result = callerFromRequest(request)
-      if (result.type === "mismatch")
-        return yield* new ForbiddenError({ message: "The client id does not match this device's signed token" })
       if (result.type === "none") return yield* new ForbiddenError({ message: "Authentication required" })
       return result.caller
     })
@@ -238,6 +236,19 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
             return yield* new ForbiddenError({ message: "A device id is required to renew control" })
           const device = yield* control
             .heartbeat(ctx.params.sessionID, current.clientID)
+            .pipe(Effect.catchTag("SessionControl.Conflict", controlConflict))
+          return { generation: device.generation, expiresAt: device.expiresAt }
+        }),
+      )
+      .handle(
+        "session.control.presence",
+        Effect.fn(function* (ctx) {
+          const current = yield* caller
+          if (current.identity.role !== "viewer")
+            return yield* new ForbiddenError({ message: "Only a view-only device renews viewer presence" })
+          if (!current.clientID) return yield* new ForbiddenError({ message: "A device id is required for presence" })
+          const device = yield* control
+            .presence(ctx.params.sessionID, current.clientID)
             .pipe(Effect.catchTag("SessionControl.Conflict", controlConflict))
           return { generation: device.generation, expiresAt: device.expiresAt }
         }),

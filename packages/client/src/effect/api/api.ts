@@ -487,6 +487,12 @@ export type SessionControlHeartbeatOperation<E = never> = (
   input: SessionControlHeartbeatInput,
 ) => Effect.Effect<SessionControlHeartbeatOutput, E>
 
+export type SessionControlPresenceInput = { readonly sessionID: Session.ID }
+export type SessionControlPresenceOutput = { readonly generation: number; readonly expiresAt: number }
+export type SessionControlPresenceOperation<E = never> = (
+  input: SessionControlPresenceInput,
+) => Effect.Effect<SessionControlPresenceOutput, E>
+
 export type SessionControlReleaseInput = { readonly sessionID: Session.ID }
 export type SessionControlReleaseOutput = void
 export type SessionControlReleaseOperation<E = never> = (
@@ -544,6 +550,7 @@ export interface SessionApi<E = never> {
     readonly status: SessionControlStatusOperation<E>
     readonly claim: SessionControlClaimOperation<E>
     readonly heartbeat: SessionControlHeartbeatOperation<E>
+    readonly presence: SessionControlPresenceOperation<E>
     readonly release: SessionControlReleaseOperation<E>
     readonly takeover: SessionControlTakeoverOperation<E>
   }
