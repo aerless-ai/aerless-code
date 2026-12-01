@@ -102,7 +102,16 @@ run("a viewer cannot read arbitrary files, take control, spoof its device id or 
     const spoof = yield* Effect.promise(() =>
       controllerCall("POST", `/api/session/${sessionID}/control/takeover`, { "x-opencode-client-id": "phone" }),
     )
-    expect(spoof.status).toBe(403)
+    expect(spoof.status).toBe(401)
+    const spoofPatch = yield* Effect.promise(() =>
+      controllerCall(
+        "PATCH",
+        `/api/session/${sessionID}`,
+        { "x-opencode-client-id": "phone", "x-opencode-control-generation": String(lease.generation) },
+        { title: "spoofed" },
+      ),
+    )
+    expect(spoofPatch.status).toBe(401)
 
     // A valid controller token without the lease generation cannot mutate, even after another takeover.
     const patch = yield* Effect.promise(() =>

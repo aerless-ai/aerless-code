@@ -224,6 +224,11 @@ export const authorizationLayer = Layer.effect(
         }
         requestAuth.set(request, { config, identity })
 
+        // A client id is never trusted over the signed token: naming another device is refused outright.
+        const named = request.headers[CLIENT_ID_HEADER]
+        if (identity.deviceId && named && named !== identity.deviceId)
+          return yield* new UnauthorizedError({ message: "The client id does not match this device's signed token" })
+
         const routePath = route.route.path
         if (identity.role === "viewer" && !viewerAllowed(request.method, routePath))
           return yield* new UnauthorizedError({ message: "This device is paired as view-only" })
