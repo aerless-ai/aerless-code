@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { Message, ToolMessage, ToolResultPart, Media, UserMessage } from "@opencode/ai/effect"
+import { Message, ToolMessage, ToolResultPart, Media } from "@opencode/ai/effect"
 import { boundImages, unsupportedParts } from "@opencode/core/session/model-request"
 
 const capabilities = (input: string[]) => ({ tools: true, input, output: ["text"] })
@@ -179,48 +179,57 @@ describe("SessionModelRequest.unsupportedParts", () => {
 })
 
 describe("SessionModelRequest.boundImages", () => {
+  const MiB = 1024 * 1024
+  const image = (name: string, mib = 1) =>
+    Message.user({ type: "media", media: Media.base64("a".repeat(mib * MiB), "image/png"), filename: name })
+  const removed = (messages: ReturnType<typeof boundImages>) =>
+    messages.filter((message) => message.content[0]?.type === "text").length
+
   test("preserves images below the trigger", () => {
     const messages = [Message.user({ type: "media", media: Media.base64("aGVsbG8=", "image/png") })]
     expect(boundImages(messages)).toBe(messages)
+    const five = Array.from({ length: 5 }, (_, i) => image(`${i}.png`))
+    expect(boundImages(five)).toBe(five)
   })
 
-  test("replaces oldest images until the retained payload reaches the target", () => {
-    const image = "a".repeat(9 * 1024 * 1024)
-    const text = Message.user("plain")
-    const third = Message.user({ type: "media", media: Media.base64(image, "image/png"), filename: "third.png" })
-    const messages = [
-      Message.user({ type: "media", media: Media.base64(image, "image/png"), filename: "first.png" }),
-      text,
-      Message.user({ type: "media", media: Media.base64(image, "image/png"), filename: "second.png" }),
-      third,
-    ]
-    const result = boundImages(messages)
+  test("trims at the 5 MiB trigger down to 3 MiB and keeps the newest", () => {
+    const history = Array.from({ length: 6 }, (_, i) => image(`${i}.png`))
+    const result = boundImages(history)
 
-    expect(result[0]).toBeInstanceOf(UserMessage)
-    expect(result[0]?.content).toEqual([Message.text(expect.stringContaining("image was removed"))])
-    expect(result[1]).toBe(text)
-    expect(result[2]).not.toBe(messages[2])
-    expect(result[2]?.content[0]).toMatchObject({ type: "text" })
-    expect(result[3]).toBe(third)
+    // 6 MiB passes the trigger: the oldest three go, leaving 3 MiB.
+    expect(removed(result)).toBe(3)
+    expect(result[2]?.content[0]).toMatchObject({ type: "text", text: expect.stringContaining("image was removed") })
+    expect(result[3]).toBe(history[3])
+    expect(result[5]).toBe(history[5])
+  })
+
+  test("never drops the newest image, however large", () => {
+    const history = [image("old.png", 4), image("new.png", 4)]
+    const result = boundImages(history)
+
+    expect(result[0]?.content[0]).toMatchObject({ type: "text" })
+    expect(result[1]).toBe(history[1])
+  })
+
+  test("honours configured limits", () => {
+    const history = Array.from({ length: 4 }, (_, i) => image(`${i}.png`))
+
+    expect(boundImages(history, { historyTriggerBytes: 10 * MiB, historyTargetBytes: 6 * MiB })).toBe(history)
+    expect(removed(boundImages(history, { historyTriggerBytes: 2 * MiB, historyTargetBytes: 1 * MiB }))).toBe(2)
   })
 
   test("keeps the replaced prefix stable as new images arrive, so the prompt cache survives", () => {
-    const image = (name: string) =>
-      Message.user({ type: "media", media: Media.base64("a".repeat(3 * 1024 * 1024), "image/png"), filename: name })
-    const removed = (messages: ReturnType<typeof boundImages>) =>
-      messages.filter((message) => message.content[0]?.type === "text").length
-    const history = Array.from({ length: 9 }, (_, i) => image(`${i}.png`))
+    const history = Array.from({ length: 6 }, (_, i) => image(`${i}.png`))
 
-    // 27 MiB passes the 25 MiB trigger: the oldest four go, leaving 15 MiB.
-    expect(removed(boundImages(history))).toBe(4)
-    // Each later image used to move the cut by one; now the cut holds until the kept payload passes the trigger again.
-    expect(removed(boundImages([...history, image("9.png")]))).toBe(4)
-    expect(removed(boundImages([...history, image("9.png"), image("10.png"), image("11.png")]))).toBe(4)
-    expect(removed(boundImages([...history, ...Array.from({ length: 4 }, (_, i) => image(`${9 + i}.png`))]))).toBe(8)
+    expect(removed(boundImages(history))).toBe(3)
+    // The cut holds until the kept payload passes the trigger again.
+    expect(removed(boundImages([...history, image("6.png")]))).toBe(3)
+    expect(removed(boundImages([...history, image("6.png"), image("7.png")]))).toBe(3)
+    expect(removed(boundImages([...history, image("6.png"), image("7.png"), image("8.png")]))).toBe(6)
   })
 
   test("replaces images nested in tool results", () => {
-    const image = "a".repeat(13 * 1024 * 1024)
+    const image = "a".repeat(3 * 1024 * 1024)
     const result = boundImages([
       Message.tool(
         ToolResultPart.make({

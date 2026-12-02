@@ -22,6 +22,12 @@ export const Plugin = define({
           ...(configured.max_width === undefined ? {} : { maxWidth: configured.max_width }),
           ...(configured.max_height === undefined ? {} : { maxHeight: configured.max_height }),
           ...(configured.max_base64_bytes === undefined ? {} : { maxBase64Bytes: configured.max_base64_bytes }),
+          ...(configured.history_trigger_bytes === undefined
+            ? {}
+            : { historyTriggerBytes: configured.history_trigger_bytes }),
+          ...(configured.history_target_bytes === undefined
+            ? {}
+            : { historyTargetBytes: configured.history_target_bytes }),
         })
       }
     })

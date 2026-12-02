@@ -17890,6 +17890,16 @@
                     "type": "integer",
                     "maximum": 9007199254740991,
                     "exclusiveMinimum": 0
+                  },
+                  "history_trigger_bytes": {
+                    "type": "integer",
+                    "maximum": 9007199254740991,
+                    "exclusiveMinimum": 0
+                  },
+                  "history_target_bytes": {
+                    "type": "integer",
+                    "maximum": 9007199254740991,
+                    "exclusiveMinimum": 0
                   }
                 },
                 "additionalProperties": false

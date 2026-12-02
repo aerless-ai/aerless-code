@@ -37,6 +37,9 @@ export type Limits = {
   maxWidth: number
   maxHeight: number
   maxBase64Bytes: number
+  /** Replayed history images are trimmed to `historyTargetBytes` once their base64 total passes `historyTriggerBytes`. */
+  historyTriggerBytes: number
+  historyTargetBytes: number
 }
 
 export type Editor = {
@@ -44,6 +47,7 @@ export type Editor = {
 }
 
 export interface Interface extends State.Transformable<Editor> {
+  readonly limits: Effect.Effect<Limits>
   readonly normalize: (
     resource: string,
     content: FileSystem.Content & { readonly encoding: "base64" },
@@ -55,23 +59,30 @@ export interface Interface extends State.Transformable<Editor> {
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Image") {}
 
+export const defaultLimits: Limits = {
+  autoResize: true,
+  maxWidth: 2_000,
+  maxHeight: 2_000,
+  maxBase64Bytes: 5 * 1024 * 1024,
+  // The Aerless gateway refuses request bodies over 8 MiB; leave room for the text around the images.
+  historyTriggerBytes: 5 * 1024 * 1024,
+  historyTargetBytes: 3 * 1024 * 1024,
+}
+
 const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const state = State.create<Limits, Editor>({
       name: "image",
-      initial: () => ({
-        autoResize: true,
-        maxWidth: 2_000,
-        maxHeight: 2_000,
-        maxBase64Bytes: 5 * 1024 * 1024,
-      }),
+      initial: () => ({ ...defaultLimits }),
       editor: (editor) => ({
         configure: (limits) => {
           if (limits.autoResize !== undefined) editor.autoResize = limits.autoResize
           if (limits.maxWidth !== undefined) editor.maxWidth = limits.maxWidth
           if (limits.maxHeight !== undefined) editor.maxHeight = limits.maxHeight
           if (limits.maxBase64Bytes !== undefined) editor.maxBase64Bytes = limits.maxBase64Bytes
+          if (limits.historyTriggerBytes !== undefined) editor.historyTriggerBytes = limits.historyTriggerBytes
+          if (limits.historyTargetBytes !== undefined) editor.historyTargetBytes = limits.historyTargetBytes
         },
       }),
     })
@@ -88,7 +99,12 @@ const layer = Layer.effect(
       const normalize = yield* loadAdapter
       return yield* normalize(resource, content, state.get())
     })
-    return Service.of({ transform: state.transform, reload: state.reload, normalize })
+    return Service.of({
+      limits: Effect.sync(() => state.get()),
+      transform: state.transform,
+      reload: state.reload,
+      normalize,
+    })
   }),
 )
 
