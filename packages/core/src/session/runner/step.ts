@@ -38,7 +38,11 @@ export type Outcome = Data.TaggedEnum<{
   RecoverFull: {}
   Compacted: {}
   /** The request failed because of its pictures: resend with them as text, after telling the user why. */
-  TextOnlyImages: { readonly note: string }
+  TextOnlyImages: {
+    readonly note: string
+    readonly reason: SessionImageRecovery.Reason
+    readonly through?: string
+  }
   OutputLimit: { readonly needsContinuation: boolean }
 }>
 export const Outcome = Data.taggedEnum<Outcome>()
@@ -213,17 +217,21 @@ export const make = Effect.gen(function* () {
           return Outcome.Compacted()
         }
 
-        const imageNote =
+        const imageReason =
           input.recoverImages && !publisher.record().outputStarted
-            ? SessionImageRecovery.note(streamFailure, input.prepared.request.messages)
+            ? SessionImageRecovery.reason(streamFailure, input.prepared.request.messages)
             : undefined
-        if (imageNote) {
+        if (imageReason) {
           yield* Effect.logWarning("provider refused the request over its pictures; resending as text", {
             sessionID: input.sessionID,
             model: input.model.ref,
             message: streamFailure?.message,
           })
-          return Outcome.TextOnlyImages({ note: imageNote })
+          return Outcome.TextOnlyImages({
+            note: SessionImageRecovery.NOTES[imageReason],
+            reason: imageReason,
+            through: SessionImageRecovery.lastID(input.prepared.request.messages),
+          })
         }
 
         const recorded = publisher.record()
