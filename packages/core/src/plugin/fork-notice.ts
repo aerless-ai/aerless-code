@@ -1,8 +1,6 @@
 export * as ForkNoticePlugin from "./fork-notice.js"
 
-import { Message } from "@opencode/ai/effect"
 import { define } from "@opencode/plugin/effect/plugin"
-import { SessionMessage } from "@opencode/schema/session-message"
 import { Effect } from "effect"
 
 const notice = `<fork-notice>
@@ -13,33 +11,35 @@ This conversation is a fork of another conversation, copied up to the previous m
 - If it's unclear whether this fork or the original should do something, ask.
 </fork-notice>`
 
-const isNotice = (message: Message) =>
-  message.role === "user" && message.content.some((part) => part.type === "text" && part.text === notice)
+/** Stored on a fork's first prompt (its own session id, so a fork of a fork gets its own), never as a message of its own. */
+const MARK = "forkNotice"
 
-/** The notice rides with the first request a fork sends, so creating a fork queues nothing that a wake could turn into a model call. */
+/** The notice is appended to the first user message of the fork, in the same single request: that message keeps
+ *  it for every later request, so the cached prefix holds, and nothing is queued that could start another turn. */
 export const Plugin = define({
   id: "opencode.fork-notice",
   effect: Effect.fn(function* (ctx) {
-    yield* ctx.session.hook("context", (event) =>
+    yield* ctx.session.hook("prompt", (event) =>
       Effect.gen(function* () {
-        if (event.messages.some(isNotice)) return
         const session = yield* ctx.session.get({ sessionID: event.sessionID })
         if (!session.fork) return
-        // Before the user's prompt, after the copied history; persisted so later requests find it there.
-        const at = event.messages.at(-1)?.role === "user" ? event.messages.length - 1 : event.messages.length
-        event.messages.splice(at, 0, Message.user(notice))
-        yield* ctx.session.synthetic({
-          sessionID: event.sessionID,
-          id: SessionMessage.ID.make(`msg_fork_notice_${event.sessionID}`),
-          text: notice,
-          description: "Fork notice",
-          resume: false,
-        })
+        const earlier = yield* ctx.session.context({ sessionID: event.sessionID })
+        if (earlier.some((message) => message.metadata?.[MARK] === event.sessionID)) return
+        event.metadata = { ...event.metadata, [MARK]: event.sessionID }
       }).pipe(
         Effect.catchCause((cause) =>
-          Effect.logWarning("failed to add the fork notice", { sessionID: event.sessionID, cause }),
+          Effect.logWarning("failed to mark the fork notice", { sessionID: event.sessionID, cause }),
         ),
       ),
+    )
+    yield* ctx.session.hook("context", (event) =>
+      Effect.sync(() => {
+        event.messages.forEach((message, index) => {
+          if (message.role !== "user" || message.metadata?.[MARK] !== event.sessionID) return
+          if (message.content.some((part) => part.type === "text" && part.text.endsWith(notice))) return
+          event.messages[index] = { ...message, content: [...message.content, { type: "text", text: `\n\n${notice}` }] }
+        })
+      }),
     )
   }),
 })
