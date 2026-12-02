@@ -1,5 +1,6 @@
 import photon from "@silvia-odwyer/photon-node"
 import { Effect } from "effect"
+import { Image } from "@opencode/core/image"
 import { Photon } from "@opencode/core/image/photon"
 
 // Runs one photon worker job, then lets the process exit on its own. The test
@@ -22,7 +23,7 @@ if (process.argv[2] === "abandon-spawn") {
   source.free()
   let spawned = 0
   const normalize = Photon.makeWith(Photon.spawnWorker().pipe(Effect.tap(() => Effect.sync(() => spawned++))))
-  const limits = { autoResize: true, maxWidth: 100, maxHeight: 100, maxBase64Bytes: 5 * 1024 * 1024 }
+  const limits = { ...Image.defaultLimits, maxWidth: 100, maxHeight: 100 }
   const result = await Effect.runPromise(normalize("fixture.png", content, limits))
   if (spawned !== 1 || result === content) process.exit(2)
 }

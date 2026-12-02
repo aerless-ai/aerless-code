@@ -49,6 +49,28 @@ describe("ConfigImagePlugin.Plugin", () => {
     ),
   )
 
+  it.live("overrides the history image budget", () =>
+    Effect.gen(function* () {
+      const image = yield* Image.Service
+      const plugins = yield* Plugin.Service
+      yield* ConfigImagePlugin.Plugin.effect(yield* PluginHost.make(plugins, "test"))
+
+      yield* (yield* Bus.Service).publish(Event.Updated, {})
+      yield* waitUntil(
+        image.limits.pipe(Effect.map((it) => it.historyTriggerBytes === 100 && it.historyTargetBytes === 50)),
+      )
+    }).pipe(
+      Effect.provide(Config.testLayer([history({ history_trigger_bytes: 100, history_target_bytes: 50 })])),
+    ),
+  )
+
+  it.live("defaults the history image budget to 5 MiB and 3 MiB", () =>
+    Effect.gen(function* () {
+      const image = yield* Image.Service
+      expect(yield* image.limits).toMatchObject({ historyTriggerBytes: 5 * 1024 * 1024, historyTargetBytes: 3 * 1024 * 1024 })
+    }),
+  )
+
   it.live("refetches config after subscribing to updates", () =>
     Effect.gen(function* () {
       const image = yield* Image.Service
@@ -69,6 +91,11 @@ describe("ConfigImagePlugin.Plugin", () => {
 
 function document(image: NonNullable<typeof Info.Encoded.media>["image"]): Entry {
   return new Document({ type: "document", info: decode({ media: { image } }) })
+}
+
+// Built without the schema decoder, so the keys reach the plugin even where a stale schema package is linked.
+function history(image: { history_trigger_bytes: number; history_target_bytes: number }): Entry {
+  return { type: "document", info: { media: { image } } } as unknown as Entry
 }
 
 const limits = Effect.fnUntraced(function* (image: Image.Interface) {

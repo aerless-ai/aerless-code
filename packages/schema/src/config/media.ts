@@ -8,6 +8,8 @@ export class Image extends Schema.Class<Image>("Config.Media.Image")({
   max_width: PositiveInt.pipe(optional),
   max_height: PositiveInt.pipe(optional),
   max_base64_bytes: PositiveInt.pipe(optional),
+  history_trigger_bytes: PositiveInt.pipe(optional),
+  history_target_bytes: PositiveInt.pipe(optional),
 }) {}
 
 export class Info extends Schema.Class<Info>("Config.Media")({

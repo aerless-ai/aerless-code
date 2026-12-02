@@ -30,10 +30,11 @@ import type {
 import type { Agent } from "@opencode/schema/agent"
 import type { Model } from "@opencode/schema/model"
 import type { Content } from "@opencode/schema/tool"
-import { Cause, Context, Effect, Layer, Result, Stream } from "effect"
+import { Cause, Context, Effect, Layer, Option, Result, Stream } from "effect"
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { App } from "../app.js"
+import { Image } from "../image.js"
 import { Instructions } from "../instructions/index.js"
 import { Permission } from "../permission.js"
 import { PluginHooks } from "../plugin/hooks.js"
@@ -47,8 +48,6 @@ import { SessionSystemPrompt } from "./system-prompt.js"
 import { toLLMMessages } from "./runner/to-llm-message.js"
 import type { SessionMessage } from "./message.js"
 
-const IMAGE_BYTES_TRIGGER = 25 * 1024 * 1024 // 25 MiB
-const IMAGE_BYTES_TARGET = 15 * 1024 * 1024 // 15 MiB
 const IMAGE_REMOVED =
   "[This image was removed to reduce the request size and is no longer visible. Do not make claims about its contents from memory. If needed, retrieve it again with an available tool or ask the user to attach it again.]"
 // Used when the catalog has no output limit for the model.
@@ -220,7 +219,10 @@ export const unsupportedParts = (
   provider?: string,
 ) => replaceMedia(messages, (media) => unsupportedMedia(media.mime, media.name, capabilities, provider))
 
-export const boundImages = (messages: LLMRequest["messages"]) => {
+export const boundImages = (
+  messages: LLMRequest["messages"],
+  limits: Pick<Image.Limits, "historyTriggerBytes" | "historyTargetBytes"> = Image.defaultLimits,
+) => {
   const isImage = (mime: string) => mime.toLowerCase().startsWith("image/")
   const sizes = messages.flatMap((message) =>
     message.content.flatMap((part) => {
@@ -236,10 +238,11 @@ export const boundImages = (messages: LLMRequest["messages"]) => {
   // prefix, and with it the provider's prompt cache, stays the same between cuts.
   let cut = 0
   let kept = 0
-  for (const size of sizes) {
+  for (const [index, size] of sizes.entries()) {
     kept += size
-    if (kept <= IMAGE_BYTES_TRIGGER) continue
-    while (kept > IMAGE_BYTES_TARGET) kept -= sizes[cut++]!
+    if (kept <= limits.historyTriggerBytes) continue
+    // The newest image always stays: one image is already capped by the Image limits.
+    while (kept > limits.historyTargetBytes && cut < index) kept -= sizes[cut++]!
   }
   if (cut === 0) return messages
 
@@ -268,6 +271,8 @@ export const layer = Layer.effect(
     const hooks = yield* PluginHooks.Service
     const transport = yield* SessionModelTransport.Service
     const app = yield* App.Service
+    // Optional so layers built without an Image service keep the defaults.
+    const image = yield* Effect.serviceOption(Image.Service)
     const prepare = Effect.fn("SessionModelRequest.prepare")(function* <
       S extends SessionRequest & { tools?: Definitions },
     >(kind: SessionRequestKind, input: Input, shape: (draft: SessionRequest, tools: Definitions) => Effect.Effect<S>) {
@@ -316,6 +321,7 @@ export const layer = Layer.effect(
       const entries = Object.entries(shaped.options)
       const generation = Object.fromEntries(entries.filter(([k]) => GENERATION_KEYS.has(k))) as GenerationOptionsFields
       const providerOptions = Object.fromEntries(entries.filter(([k]) => !GENERATION_KEYS.has(k)))
+      const imageLimits = Option.isSome(image) ? yield* image.value.limits : Image.defaultLimits
       const affinity = SessionAffinity.get(session)
       const base = ai.request({
         model: model.model,
@@ -344,6 +350,7 @@ export const layer = Layer.effect(
             model.capabilities,
             model.model.provider,
           ),
+          imageLimits,
         ),
         tools: Array.from(hooked, ([name, t]) => ({
           ...t,
@@ -474,5 +481,5 @@ export const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [PluginHooks.node, SessionModelTransport.node, App.node],
+  deps: [PluginHooks.node, SessionModelTransport.node, App.node, Image.node],
 })
