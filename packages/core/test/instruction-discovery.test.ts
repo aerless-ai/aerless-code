@@ -60,7 +60,8 @@ const instructionLayer = (input: {
           input.config || input.home
             ? Global.layerWith({
                 ...(input.config ? { config: input.config } : {}),
-                ...(input.home ? { home: input.home } : {}),
+                // Never the developer's real home: its ~/.claude/CLAUDE.md would leak into the results.
+                home: input.home ?? (input.config ? path.join(input.config, "home") : undefined),
               })
             : tempGlobalLayer,
         ),
