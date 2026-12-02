@@ -1,3 +1,4 @@
+import os from "os"
 import fs from "fs/promises"
 import path from "path"
 import { describe, expect, test } from "bun:test"
@@ -737,7 +738,8 @@ for (const [flag, flagged] of [
         const result = yield* executeTool(yield* Tool.Service, call("shell", { command: "cd ~", workdir: tmp.path }))
         expect(result.status).toBe("completed")
         const external = tools.assertions.filter((entry) => entry.action === "external_directory")
-        expect(external.some((entry) => entry.resources.includes(slash(path.join(Global.Path.home, "*"))))).toBe(true)
+        // The shell parser expands `~` with os.homedir(), which Bun fixes at start; the locator uses Global's home.
+        expect(external.some((entry) => entry.resources.includes(slash(path.join(os.homedir(), "*"))))).toBe(true)
 
         // The parser expanded that one. A `~` that reaches the locator from a local directory, as a hook-moved
         // working directory does, is this server's home too.
