@@ -5,3 +5,4 @@ Use it proactively when a task has 3 or more distinct steps, or when the user gi
 - Send the full list on every call; it replaces the previous one.
 - Mark items `in_progress` when you start them and `completed` as soon as they're actually done.
 - Only call it when the list changes.
+- Send `goal` (one line) on the first call. The list is also saved to `.aerless/plan.md` in the project, and an unfinished one is loaded when a session starts, so after a restart pick up at the first unchecked step.

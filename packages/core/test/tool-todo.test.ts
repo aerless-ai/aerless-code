@@ -1,5 +1,14 @@
 import { describe, expect } from "bun:test"
-import { Effect, Stream } from "effect"
+import { mkdtempSync } from "fs"
+import { tmpdir } from "os"
+import { Effect, Layer, Stream } from "effect"
+import { LayerNode } from "@opencode/util/effect/layer-node"
+import { FSUtil } from "@opencode/util/fs-util"
+import { AbsolutePath } from "@opencode/core/schema"
+import { location } from "./fixture/location"
+import fs from "fs/promises"
+import path from "path"
+import { Location } from "@opencode/core/location"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Flag } from "@opencode/core/flag"
 import { Session } from "@opencode/core/session"
@@ -20,7 +29,18 @@ const todos = [
   { content: "Rewrite everything", status: "cancelled" },
 ] as const
 
-const it = testEffect(AppNodeBuilder.build(Tool.node, toolNodeReplacements()))
+const project = mkdtempSync(path.join(tmpdir(), "todo-plan-"))
+const it = testEffect(
+  AppNodeBuilder.build(LayerNode.group([Tool.node, FSUtil.node, Location.node]), [
+    ...toolNodeReplacements(),
+    Location.node.replace(
+      Layer.succeed(
+        Location.Service,
+        Location.Service.of(location({ directory: AbsolutePath.make(project) }, { projectDirectory: AbsolutePath.make(project) })),
+      ),
+    ),
+  ]),
+)
 
 const setup = (experimental: ConfigExperimental.Info | undefined) =>
   Effect.gen(function* () {
@@ -66,6 +86,44 @@ describe("TodoTool", () => {
         ],
         metadata: { todos },
       })
+    }),
+  )
+})
+
+describe("renderPlan", () => {
+  const steps = (...status: TodoTool.Info["status"][]) => status.map((s, i) => ({ content: `step ${i}`, status: s }))
+
+  it.effect("writes the goal and checkboxes, keeps the goal on update, and archives a finished plan under Done", () =>
+    Effect.gen(function* () {
+      const first = TodoTool.renderPlan("", steps("in_progress", "pending"), "Ship it", "2026-12-03")
+      expect(first).toBe("# Plan\n\nGoal: Ship it\n- [ ] step 0\n- [ ] step 1\n")
+
+      const second = TodoTool.renderPlan(first, steps("completed", "in_progress"), undefined, "2026-12-03")
+      expect(second).toBe("# Plan\n\nGoal: Ship it\n- [x] step 0\n- [ ] step 1\n")
+
+      const done = TodoTool.renderPlan(second, steps("completed", "cancelled"), undefined, "2026-12-04")
+      expect(done).toBe("# Plan\n\nNo active plan.\n\n## Done\n\n### 2026-12-04 Ship it\n- [x] step 0\n- [-] step 1\n")
+
+      const next = TodoTool.renderPlan(done, steps("pending"), "Next", "2026-12-05")
+      expect(next).toContain("Goal: Next\n- [ ] step 0")
+      expect(next).toContain("## Done\n\n### 2026-12-04 Ship it")
+      const again = TodoTool.renderPlan(next, steps("completed"), undefined, "2026-12-06")
+      expect(again).toContain("### 2026-12-04 Ship it")
+      expect(again).toContain("### 2026-12-06 Next")
+    }),
+  )
+
+  it.effect("saves the plan to .aerless/plan.md in the project when the tool runs", () =>
+    Effect.gen(function* () {
+      const registry = yield* setup(enabled)
+      yield* executeTool(registry, {
+        sessionID,
+        ...toolIdentity,
+        call: { type: "tool-call", id: "call-plan", name: TodoTool.name, input: { todos: steps("pending"), goal: "G" } },
+      })
+      const location = yield* Location.Service
+      const file = path.join(location.project.directory, TodoTool.planFile)
+      expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe("# Plan\n\nGoal: G\n- [ ] step 0\n")
     }),
   )
 })
