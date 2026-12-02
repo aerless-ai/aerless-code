@@ -213,10 +213,11 @@ const layer = Layer.effect(
         ),
       )
 
+      const images = { textOnly: false }
       while (true) {
         const next = yield* advanceToStep()
         if (next._tag !== "Ready") return next
-        continuing = yield* runStep(next.context, step, input.interruption)
+        continuing = yield* runStep(next.context, step, input.interruption, images)
         stepped = true
         step++
         force = false
@@ -238,6 +239,7 @@ const layer = Layer.effect(
       first: SessionContext.Loaded,
       step: number,
       interruption: DrainInput["interruption"],
+      images: { textOnly: boolean },
     ) {
       const sessionID = first.session.id
       let assistantMessageID = SessionMessage.ID.create()
@@ -279,6 +281,7 @@ const layer = Layer.effect(
             // Keep tool definitions on the final Step to preserve the provider's cached prefix.
             toolChoice: stepLimitReached ? "none" : undefined,
             webSocket: "session",
+            textOnlyImages: images.textOnly,
             inputTokens: estimate,
           })
           .pipe(
@@ -316,6 +319,7 @@ const layer = Layer.effect(
               retry: proposed,
             }),
           recoverContinuation,
+          recoverImages: !images.textOnly,
           recoverOverflow: Effect.suspend(() =>
             recoverOverflow
               ? compaction
@@ -380,6 +384,12 @@ const layer = Layer.effect(
           }),
           RecoverFull: Effect.fnUntraced(function* () {
             recoverContinuation = false
+          }),
+          TextOnlyImages: Effect.fnUntraced(function* (outcome) {
+            // Once per turn: later steps keep sending text, and a second failure surfaces as an error.
+            images.textOnly = true
+            yield* bus.publish(SessionEvent.Synthetic, { sessionID, text: outcome.note })
+            assistantMessageID = SessionMessage.ID.create()
           }),
         })
         if (completed !== undefined) return completed

@@ -87,6 +87,8 @@ export interface Input {
   readonly toolChoice?: LLM.LLMRequestInput["toolChoice"]
   /** Only the durable runner may use a stateful WebSocket. */
   readonly webSocket?: "session"
+  /** Replace every image with its text placeholder, as for a model without image input. */
+  readonly textOnlyImages?: boolean
   /** Prompt size, measured by the provider or estimated. The default output limit leaves room for it. */
   readonly inputTokens?: { readonly measured: number; readonly estimated: number }
 }
@@ -347,7 +349,9 @@ export const layer = Layer.effect(
               const { metadata, ...rest } = message
               return metadata === undefined ? message : Message.make(rest)
             }),
-            model.capabilities,
+            input.textOnlyImages
+              ? { ...model.capabilities, input: model.capabilities.input.filter((item) => !item.startsWith("image")) }
+              : model.capabilities,
             model.model.provider,
           ),
           imageLimits,
