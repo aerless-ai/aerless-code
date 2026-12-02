@@ -447,7 +447,8 @@ describe("WebSearchTool registration", () => {
 
       yield* Effect.forEach(
         [
-          { status: 403, message: "Web search request failed (HTTP 403)" },
+          // Aerless message for the free gateway key: src/tool/plugin/websearch.ts:20 (commit ba6ed2d16b).
+          { status: 403, message: "Web search needs an account key; the free key cannot search (HTTP 403)" },
           { status: 429, message: "Web search rate limited (HTTP 429)" },
           { status: 401, message: "Web search authentication failed (HTTP 401)" },
         ],
