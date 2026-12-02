@@ -3969,6 +3969,47 @@ describe("SessionRunnerLLM", () => {
     expect(s.requests).toHaveLength(1)
   })
 
+  for (const message of [
+    "The model 'aerless/auto' does not accept images.",
+    "Image input is not available. Send text content only (content parts of type image_url are not accepted).",
+    "This model does not support image input",
+    "The selected model does not support images",
+    "image input is not supported",
+  ])
+    scenario(`resends once as text when the provider refuses pictures: ${message.slice(0, 30)}`, function* (s) {
+      yield* promptWithPicture(s)
+      yield* s.llm.push(Stream.fail(providerRejected({ message })), TestLLM.text("Done", "done"))
+      yield* s.resume
+
+      expect(s.requests).toHaveLength(2)
+      expect(hasMedia(s.requests[0])).toBeTrue()
+      expect(hasMedia(s.requests[1])).toBeFalse()
+      expect(yield* s.context).toContainEqual(
+        expect.objectContaining({ type: "synthetic", text: expect.stringContaining("reads text only") }),
+      )
+      expect(yield* s.context).toContainEqual(expect.objectContaining({ type: "assistant", finish: "stop" }))
+    })
+
+  scenario("surfaces a second image refusal instead of looping", function* (s) {
+    yield* promptWithPicture(s)
+    const refusal = () => Stream.fail(providerRejected({ message: "The model 'x' does not accept images." }))
+    yield* s.llm.push(refusal(), refusal(), TestLLM.text("No", "no"))
+
+    expect((yield* s.resume.pipe(Effect.flip)).message).toContain("does not accept images")
+    expect(s.requests).toHaveLength(2)
+  })
+
+  scenario("does not resend an unrelated invalid request with pictures", function* (s) {
+    yield* promptWithPicture(s)
+    yield* s.llm.push(
+      Stream.fail(providerRejected({ message: "Unsupported parameter: temperature" })),
+      TestLLM.text("No", "no"),
+    )
+
+    expect((yield* s.resume.pipe(Effect.flip)).message).toBe("Unsupported parameter: temperature")
+    expect(s.requests).toHaveLength(1)
+  })
+
   scenario("does not resend a too large request that carries no pictures", function* (s) {
     yield* s.admit("Only text")
     yield* s.llm.push(Stream.fail(payloadTooLarge()), TestLLM.text("No", "no"))

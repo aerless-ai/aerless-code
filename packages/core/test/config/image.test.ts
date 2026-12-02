@@ -59,15 +59,16 @@ describe("ConfigImagePlugin.Plugin", () => {
       yield* waitUntil(
         image.limits.pipe(Effect.map((it) => it.historyTriggerBytes === 100 && it.historyTargetBytes === 50)),
       )
-    }).pipe(
-      Effect.provide(Config.testLayer([history({ history_trigger_bytes: 100, history_target_bytes: 50 })])),
-    ),
+    }).pipe(Effect.provide(Config.testLayer([history({ history_trigger_bytes: 100, history_target_bytes: 50 })]))),
   )
 
   it.live("defaults the history image budget to 5 MiB and 3 MiB", () =>
     Effect.gen(function* () {
       const image = yield* Image.Service
-      expect(yield* image.limits).toMatchObject({ historyTriggerBytes: 5 * 1024 * 1024, historyTargetBytes: 3 * 1024 * 1024 })
+      expect(yield* image.limits).toMatchObject({
+        historyTriggerBytes: 5 * 1024 * 1024,
+        historyTargetBytes: 3 * 1024 * 1024,
+      })
     }),
   )
 
