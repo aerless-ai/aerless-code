@@ -94,6 +94,7 @@ const ModelBody = Schema.Struct({
 const AgentBody = Schema.Struct({ agent: Schema.String })
 const ReplyBody = Schema.Struct({ decision: Schema.Literals(["once", "always", "reject"]) })
 const FormReplyBody = Schema.Struct({ answer: Form.Answer })
+const RevertBody = Schema.Struct({ messageID: Schema.String, files: Schema.optional(Schema.Boolean) })
 const McpBody = Schema.Struct({ config: Schema.Unknown })
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
 
@@ -650,6 +651,7 @@ function startServer(options: WireOptions, changed: () => void) {
     selections,
     active: new Set<string>(),
     interrupts,
+    reverts: [] as Array<{ readonly sessionID: string; readonly messageID: string; readonly files?: boolean }>,
     replies,
     cancelledForms,
     repliedForms,
@@ -787,7 +789,9 @@ function startServer(options: WireOptions, changed: () => void) {
         ),
       },
       "/api/session/active": {
-        GET: route(() => Response.json({ data: Object.fromEntries([...fake.active].map((id) => [id, { type: "running" }])) })),
+        GET: route(() =>
+          Response.json({ data: Object.fromEntries([...fake.active].map((id) => [id, { type: "running" }])) }),
+        ),
       },
       "/api/session/:sessionID": {
         GET: route((req) => {
@@ -815,6 +819,30 @@ function startServer(options: WireOptions, changed: () => void) {
           const forked = createSession(source)
           fake.messages.set(forked.id, [...(fake.messages.get(source.id) ?? [])])
           return Response.json({ data: forked })
+        }),
+      },
+      "/api/session/:sessionID/revert/stage": {
+        POST: body(RevertBody, (req, input) => {
+          const sessionID = req.params.sessionID
+          if (!fake.sessions.has(sessionID)) return notFound(sessionID)
+          if (fake.active.has(sessionID))
+            return Response.json(
+              { _tag: "SessionBusyError", sessionID, message: `Session is busy: ${sessionID}` },
+              { status: 409 },
+            )
+          fake.reverts.push({ sessionID, ...input })
+          const file = { file: "notes.md", patch: "", additions: 1, deletions: 0, status: "modified" as const }
+          return Response.json({ data: { messageID: input.messageID, files: [file] } })
+        }),
+      },
+      "/api/session/:sessionID/revert/commit": {
+        POST: route((req) => {
+          const sessionID = req.params.sessionID
+          const staged = fake.reverts.findLast((revert) => revert.sessionID === sessionID)
+          const messages = fake.messages.get(sessionID) ?? []
+          const index = messages.findIndex((message) => message.id === staged?.messageID)
+          if (index >= 0) fake.messages.set(sessionID, messages.slice(0, index))
+          return noContent()
         }),
       },
       "/api/session/:sessionID/model": {

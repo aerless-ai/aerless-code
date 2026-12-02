@@ -125,6 +125,13 @@ export const connect = Effect.fnUntraced(function* (client: OpenCodeClient, stre
       spanName("_session/steering"),
     ),
   )
+  app.onRequest(
+    "_aerless/session/revert",
+    parseRevert,
+    handle<ACPService.RevertRequest, ACPService.RevertResponse>((service, ctx) => service.revertSession(ctx.params))(
+      spanName("_aerless/session/revert"),
+    ),
+  )
   const acp = ACPConnection.make(app, stream)
   const connection = acp.connection
   const sessions = yield* ACPSessions.make({ client, connection, catalog })
@@ -141,6 +148,25 @@ const Steering = Schema.Struct({ sessionId: Schema.String, prompt: Schema.mutabl
 
 function parseSteering(params: unknown) {
   return Schema.decodeUnknownResult(Steering)(params).pipe(
+    Result.getOrThrowWith((error) => RequestError.invalidParams({ details: error.message })),
+  )
+}
+
+const Revert = Schema.Struct({
+  sessionId: Schema.String,
+  messageId: Schema.optional(Schema.String),
+  fromEnd: Schema.optional(Schema.Int),
+  files: Schema.optional(Schema.Boolean),
+}).check(
+  Schema.makeFilter(
+    (value) =>
+      (value.messageId === undefined) !== (value.fromEnd === undefined) ||
+      "name the message by messageId or fromEnd, not both",
+  ),
+)
+
+function parseRevert(params: unknown) {
+  return Schema.decodeUnknownResult(Revert)(params).pipe(
     Result.getOrThrowWith((error) => RequestError.invalidParams({ details: error.message })),
   )
 }

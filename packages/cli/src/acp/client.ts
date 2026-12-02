@@ -1,5 +1,11 @@
 import { ClientError } from "@opencode/client/effect"
-import { InvalidCursorError, InvalidRequestError, SessionNotFoundError } from "@opencode/protocol/errors"
+import {
+  InvalidCursorError,
+  InvalidRequestError,
+  MessageNotFoundError,
+  SessionBusyError,
+  SessionNotFoundError,
+} from "@opencode/protocol/errors"
 import { Session } from "@opencode/schema/session"
 import { Effect, Schema } from "effect"
 import { HttpClientError } from "effect/http"
@@ -16,6 +22,10 @@ export function classify(error: unknown): Effect.Effect<never, ACPError.Error> {
     return Effect.fail(new ACPError.ServerUnavailableError())
   if (error instanceof SessionNotFoundError)
     return Effect.fail(new ACPError.SessionNotFoundError({ sessionId: error.sessionID }))
+  if (error instanceof SessionBusyError)
+    return Effect.fail(new ACPError.SessionBusyError({ sessionId: error.sessionID }))
+  if (error instanceof MessageNotFoundError)
+    return Effect.fail(new ACPError.InvalidRequestError({ message: error.message, field: "messageId" }))
   if (error instanceof InvalidRequestError)
     return Effect.fail(new ACPError.InvalidRequestError({ message: error.message, field: error.field }))
   if (error instanceof InvalidCursorError)

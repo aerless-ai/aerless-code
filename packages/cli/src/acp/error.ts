@@ -33,6 +33,10 @@ export class InvalidAdditionalDirectoryError extends Schema.TaggedError<InvalidA
   { directory: Schema.String },
 ) {}
 
+export class SessionBusyError extends Schema.TaggedError<SessionBusyError>()("ACPSessionBusyError", {
+  sessionId: Schema.String,
+}) {}
+
 export class AuthRequiredError extends Schema.TaggedError<AuthRequiredError>()("ACPAuthRequiredError", {}) {}
 
 export class UnknownAuthMethodError extends Schema.TaggedError<UnknownAuthMethodError>()("ACPUnknownAuthMethodError", {
@@ -81,6 +85,7 @@ export type CatalogError = CatalogNotReadyError | CatalogLoadError
 export type Error =
   | SessionNotFoundError
   | SessionDirectoryMismatchError
+  | SessionBusyError
   | InvalidConfigOptionError
   | InvalidModelError
   | InvalidEffortError
@@ -102,6 +107,11 @@ export function toRequestError(error: Error): RequestError {
       return RequestError.invalidParams(
         { sessionId: error.sessionId, cwd: error.cwd },
         `session ${error.sessionId} does not belong to cwd: ${error.cwd}`,
+      )
+    case "ACPSessionBusyError":
+      return RequestError.internalError(
+        { errorName: "SessionBusy", sessionId: error.sessionId },
+        `session is busy: ${error.sessionId}`,
       )
     case "ACPInvalidConfigOptionError":
       return RequestError.invalidParams({ configId: error.configId }, `unknown config option: ${error.configId}`)
