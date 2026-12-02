@@ -92,6 +92,7 @@ const ModelBody = Schema.Struct({
   model: Schema.Struct({ providerID: Schema.String, id: Schema.String, variant: Schema.optional(Schema.String) }),
 })
 const AgentBody = Schema.Struct({ agent: Schema.String })
+const MoveBody = Schema.Struct({ directory: Schema.String })
 const ReplyBody = Schema.Struct({ decision: Schema.Literals(["once", "always", "reject"]) })
 const FormReplyBody = Schema.Struct({ answer: Form.Answer })
 const RevertBody = Schema.Struct({ messageID: Schema.String, files: Schema.optional(Schema.Boolean) })
@@ -819,6 +820,14 @@ function startServer(options: WireOptions, changed: () => void) {
           const forked = createSession(source)
           fake.messages.set(forked.id, [...(fake.messages.get(source.id) ?? [])])
           return Response.json({ data: forked })
+        }),
+      },
+      "/api/session/:sessionID/move": {
+        POST: body(MoveBody, (req, input) => {
+          const session = fake.sessions.get(req.params.sessionID)
+          if (!session) return notFound(req.params.sessionID)
+          fake.sessions.set(session.id, { ...session, location: { directory: input.directory } })
+          return noContent()
         }),
       },
       "/api/session/:sessionID/revert/stage": {
