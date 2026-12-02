@@ -3917,6 +3917,66 @@ describe("SessionRunnerLLM", () => {
     expect(yield* s.inbox).toEqual([])
   })
 
+  const PICTURE = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+  const hasMedia = (request: LLMRequest) =>
+    request.messages.some((message) => message.content.some((part) => part.type === "media"))
+  const promptWithPicture = (s: Scenario) =>
+    s.session.prompt({
+      sessionID,
+      text: "Look at this",
+      files: [{ uri: `data:image/png;base64,${PICTURE}` }],
+      resume: false,
+    })
+
+  scenario("resends once as text when a request with pictures is too large, and tells the user", function* (s) {
+    yield* promptWithPicture(s)
+    yield* s.llm.push(Stream.fail(payloadTooLarge()), TestLLM.text("Done", "done"))
+    yield* s.resume
+
+    expect(s.requests).toHaveLength(2)
+    expect(hasMedia(s.requests[0])).toBeTrue()
+    expect(hasMedia(s.requests[1])).toBeFalse()
+    expect(userTexts(s.requests[1]).join("\n")).toContain("this model does not support image input")
+    expect(yield* s.context).toContainEqual(
+      expect.objectContaining({ type: "synthetic", text: expect.stringContaining("pictures were left out") }),
+    )
+    expect(yield* s.context).toContainEqual(expect.objectContaining({ type: "assistant", finish: "stop" }))
+    // The stored message keeps its picture.
+    expect(JSON.stringify(yield* s.context)).toContain(PICTURE)
+  })
+
+  scenario("surfaces a second payload too large instead of looping", function* (s) {
+    yield* promptWithPicture(s)
+    yield* s.llm.push(Stream.fail(payloadTooLarge()), Stream.fail(payloadTooLarge()), TestLLM.text("No", "no"))
+
+    expect((yield* s.resume.pipe(Effect.flip)).message).toBe("Too large")
+    expect(s.requests).toHaveLength(2)
+  })
+
+  scenario("does not resend a too large request that already produced output", function* (s) {
+    yield* promptWithPicture(s)
+    yield* s.llm.push(
+      TestLLM.failAfter(
+        payloadTooLarge(),
+        LLMEvent.stepStart({ index: 0 }),
+        LLMEvent.textStart({ id: "partial" }),
+        LLMEvent.textDelta({ id: "partial", text: "Partial" }),
+      ),
+      TestLLM.text("No", "no"),
+    )
+
+    expect((yield* s.resume.pipe(Effect.flip)).message).toBe("Too large")
+    expect(s.requests).toHaveLength(1)
+  })
+
+  scenario("does not resend a too large request that carries no pictures", function* (s) {
+    yield* s.admit("Only text")
+    yield* s.llm.push(Stream.fail(payloadTooLarge()), TestLLM.text("No", "no"))
+
+    expect((yield* s.resume.pipe(Effect.flip)).message).toBe("Too large")
+    expect(s.requests).toHaveLength(1)
+  })
+
   scenario("does not recover provider context overflow when automatic compaction is disabled", function* (s) {
     yield* setupOverflowRecovery(s)
     const compaction = yield* SessionCompaction.Service

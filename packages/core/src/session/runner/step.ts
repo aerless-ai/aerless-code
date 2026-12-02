@@ -25,6 +25,7 @@ import { toSessionError } from "../to-session-error.js"
 import { SessionUsage } from "../usage.js"
 import { SessionRunnerModel } from "./model.js"
 import { createLLMEventPublisher } from "./publish-llm-event.js"
+import { SessionImageRecovery } from "./image-recovery.js"
 import { SessionRunnerRetry } from "./retry.js"
 
 export type Outcome = Data.TaggedEnum<{
@@ -36,6 +37,8 @@ export type Outcome = Data.TaggedEnum<{
   }
   RecoverFull: {}
   Compacted: {}
+  /** The request failed because of its pictures: resend with them as text, after telling the user why. */
+  TextOnlyImages: { readonly note: string }
   OutputLimit: { readonly needsContinuation: boolean }
 }>
 export const Outcome = Data.taggedEnum<Outcome>()
@@ -61,6 +64,8 @@ interface Input {
   readonly recoverContinuation: boolean
   /** The runner owns compaction policy; the attempt invokes it only before durable output. */
   readonly recoverOverflow: Effect.Effect<boolean>
+  /** Whether a request refused over its pictures may be resent once as text; the runner spends it. */
+  readonly recoverImages?: boolean
 }
 
 const TOOLS_INTERRUPTED = { type: "aborted", message: "Tool execution interrupted" } as const
@@ -206,6 +211,19 @@ export const make = Effect.gen(function* () {
             message: streamFailure?.message,
           })
           return Outcome.Compacted()
+        }
+
+        const imageNote =
+          input.recoverImages && !publisher.record().outputStarted
+            ? SessionImageRecovery.note(streamFailure, input.prepared.request.messages)
+            : undefined
+        if (imageNote) {
+          yield* Effect.logWarning("provider refused the request over its pictures; resending as text", {
+            sessionID: input.sessionID,
+            model: input.model.ref,
+            message: streamFailure?.message,
+          })
+          return Outcome.TextOnlyImages({ note: imageNote })
         }
 
         const recorded = publisher.record()
