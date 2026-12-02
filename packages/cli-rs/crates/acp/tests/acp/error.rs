@@ -18,6 +18,12 @@ fn wraps_unknown_defects_without_leaking_raw_details() {
     assert!(!serialized.contains("stack"));
 }
 
+#[test]
+fn does_not_repeat_the_base_when_the_detail_says_the_same() {
+    let error = opencode_acp::error::RpcError::internal_error(json!({}), "Internal error.");
+    assert_eq!(error.message, "Internal error");
+}
+
 async fn unavailable(lose: fn(&Server)) {
     let acp = start_session(
         WireOptions {
