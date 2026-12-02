@@ -652,6 +652,26 @@ function startServer(options: WireOptions, changed: () => void) {
     selections,
     active: new Set<string>(),
     interrupts,
+    // Providers the user can connect: the fixture's integration list, the providers and models a saved key unlocks.
+    integrations: [
+      { id: "aerless", name: "AERLESS", methods: [{ type: "key" }], connections: [] },
+      { id: "linear", name: "Linear", metadata: { source: "mcp" }, methods: [{ type: "key" }], connections: [] },
+      { id: "zeta", name: "Zeta AI", methods: [{ type: "key" }], connections: [] },
+      {
+        id: "openai",
+        name: "OpenAI",
+        methods: [{ type: "key" }, { type: "oauth", id: "chatgpt", label: "ChatGPT" }],
+        connections: [],
+      },
+      {
+        id: "acme",
+        name: "Acme Cloud",
+        methods: [{ type: "key", form: [{ key: "project", type: "string" }] }],
+        connections: [],
+      },
+    ] as Array<Record<string, unknown>>,
+    savedKeys: [] as Array<{ readonly integrationID: string; readonly key: string }>,
+    removedCredentials: [] as string[],
     reverts: [] as Array<{ readonly sessionID: string; readonly messageID: string; readonly files?: boolean }>,
     replies,
     cancelledForms,
@@ -768,6 +788,33 @@ function startServer(options: WireOptions, changed: () => void) {
         }),
       },
       "/api/model": { GET: catalogRoute(() => catalog.models) },
+      "/api/provider": {
+        GET: catalogRoute(() => [
+          { id: "zeta", integrationID: "zeta", name: "Zeta AI", activation: "auto", package: "x" },
+          { id: "openai", name: "OpenAI", activation: "auto", package: "x" },
+        ]),
+      },
+      "/api/integration": { GET: catalogRoute(() => fake.integrations) },
+      "/api/integration/:integrationID/connect/key": {
+        POST: body(Schema.Struct({ key: Schema.String }), (req, input) => {
+          fake.savedKeys.push({ integrationID: req.params.integrationID, key: input.key })
+          if (req.params.integrationID === "zeta") {
+            fake.integrations = fake.integrations.map((item) =>
+              item.id === "zeta"
+                ? { ...item, connections: [{ type: "credential", id: "cred_1", label: "Key", method: "key" }] }
+                : item,
+            )
+            catalog.models.push({ ...testModel, id: "zeta-1", modelID: "zeta-1", providerID: "zeta", name: "Zeta One" })
+          }
+          return noContent()
+        }),
+      },
+      "/api/credential/:credentialID": {
+        DELETE: route((req) => {
+          fake.removedCredentials.push(req.params.credentialID)
+          return noContent()
+        }),
+      },
       "/api/model/default": { GET: catalogRoute(() => catalog.models[0] ?? null) },
       "/api/agent": { GET: catalogRoute(() => catalog.agents) },
       "/api/command": { GET: catalogRoute(() => catalog.commands) },

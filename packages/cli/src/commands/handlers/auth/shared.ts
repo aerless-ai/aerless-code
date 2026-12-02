@@ -64,3 +64,13 @@ export const resolveMethod = Effect.fn("cli.auth.resolve-method")(function* (met
     new Error(`Authentication method not found: ${target}${available ? `. Available: ${available}` : ""}`),
   )
 })
+
+/** Providers people reach for first, in order; the rest follow by name. */
+export const integrationPriority = new Map([
+  ["opencode-go", 0],
+  ["opencode", 1],
+  ["openai", 2],
+  ["github-copilot", 3],
+  ["anthropic", 4],
+  ["google", 5],
+])

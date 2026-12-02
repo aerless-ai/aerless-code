@@ -4,6 +4,7 @@ import { Session } from "@opencode/schema/session"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { FSUtil } from "@opencode/util/fs-util"
 import { DateTime, Effect, Ref, Schema } from "effect"
+import * as ACPProviders from "./providers"
 import { withTimestampedFallback } from "@opencode/util/session-title-fallback"
 import type {
   AuthenticateRequest,
@@ -79,6 +80,11 @@ export interface Interface {
   readonly setSessionMode: (input: SetSessionModeRequest) => Effect.Effect<SetSessionModeResponse, ACPError.Failure>
   readonly prompt: (input: PromptRequest, signal: AbortSignal) => Effect.Effect<PromptResponse, ACPError.Failure>
   readonly revertSession: (input: RevertRequest) => Effect.Effect<RevertResponse, ACPError.Failure>
+  readonly listProviders: () => Effect.Effect<ReadonlyArray<ACPProviders.ProviderSummary>, ACPError.Failure>
+  readonly connectProvider: (
+    input: ACPProviders.ConnectRequest,
+  ) => Effect.Effect<ReadonlyArray<ACPProviders.ProviderModel>, ACPError.Failure>
+  readonly disconnectProvider: (input: ACPProviders.DisconnectRequest) => Effect.Effect<{}, ACPError.Failure>
   readonly steer: (input: ACPTurn.SteeringRequest) => Effect.Effect<ACPTurn.SteeringResponse, ACPError.Failure>
   readonly cancel: (input: CancelNotification) => Effect.Effect<void>
 }
@@ -91,6 +97,7 @@ export function make(input: {
   readonly capabilities: Ref.Ref<Capabilities>
   readonly turn: ACPTurn.Interface
 }): Interface {
+  const providers = ACPProviders.make(input.client)
   const currentOptions = Effect.fnUntraced(function* (attached: Attached) {
     return configOptions(yield* input.catalog.get(attached.cwd), yield* Ref.get(attached.selection))
   })
@@ -170,7 +177,10 @@ export function make(input: {
           mcpCapabilities: { http: true, sse: false },
           promptCapabilities: { embeddedContext: true, image: true },
           sessionCapabilities: { additionalDirectories: {}, close: {}, delete: {}, fork: {}, list: {}, resume: {} },
-          _meta: { [ACPCapabilities.ChildSessionUpdates]: true, _aerless: { sessionRevert: true, forkDirectory: true } },
+          _meta: {
+            [ACPCapabilities.ChildSessionUpdates]: true,
+            _aerless: { sessionRevert: true, forkDirectory: true, providers: true },
+          },
         },
         authMethods: [authMethod],
         _meta: { steering: { supported: true } },
@@ -281,6 +291,9 @@ export function make(input: {
       const attachment = yield* input.sessions.attach(forked, forked.location.directory, mcpServers)
       return { sessionId: attachment.attached.id, configOptions: attachment.configOptions }
     }),
+    listProviders: () => providers.list(),
+    connectProvider: (params) => providers.connect(params),
+    disconnectProvider: (params) => providers.disconnect(params),
     revertSession: Effect.fnUntraced(function* (params) {
       const attached = yield* input.sessions.require(params.sessionId)
       const users: Array<{ readonly id: SessionMessage.ID; readonly text: string }> = []
