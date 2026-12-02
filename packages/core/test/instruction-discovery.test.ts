@@ -240,6 +240,8 @@ describe("ConfigInstructionPlugin.Plugin", () => {
             { path: path.join(shared, "CLAUDE.md"), type: "file" },
             { path: path.join(home, "AGENTS.md"), type: "file" },
             { path: path.join(home, "CLAUDE.md"), type: "file" },
+            { path: path.join(project, ".aerless", "memory.md"), type: "file" },
+            { path: path.join(project, ".aerless", "plan.md"), type: "file" },
           ])
           expect(yield* watcher.subscriptions()).not.toContainEqual({
             path: path.join(tmp.path, "AGENTS.md"),
@@ -289,6 +291,54 @@ describe("ConfigInstructionPlugin.Plugin", () => {
                     { directory: AbsolutePath.make(directory) },
                     { projectDirectory: AbsolutePath.make(project) },
                   ),
+                ),
+              ),
+            }),
+          ),
+        )
+      }),
+    ),
+  )
+
+  it.live("loads .aerless/memory.md capped to its last lines, and a plan only while it has open steps", () =>
+    tmpdirScoped().pipe(
+      Effect.flatMap((tmp) => {
+        const project = path.join(tmp.path, "repo")
+        const memory = path.join(project, ".aerless", "memory.md")
+        const plan = path.join(project, ".aerless", "plan.md")
+        const lines = Array.from({ length: 250 }, (_, index) => `- fact ${index}`)
+        return Effect.gen(function* () {
+          yield* Effect.promise(() => fs.mkdir(project, { recursive: true }))
+          const discovery = yield* start()
+          // Absent files are fine.
+          expect((yield* discovery.list()) as unknown[]).toEqual([])
+
+          yield* Effect.promise(async () => {
+            await fs.mkdir(path.dirname(memory), { recursive: true })
+            await fs.writeFile(memory, lines.join("\n"))
+            await fs.writeFile(plan, "# Plan\n\nGoal: g\n- [x] a\n- [ ] b\n")
+          })
+          yield* emitAndWait({ type: "update", path: memory })
+          const loaded = (yield* discovery.list()) as InstructionDiscovery.File[]
+          expect(loaded.map((item) => item.path)).toEqual([memory, plan])
+          const content = loaded[0]!.content
+          expect(content).toStartWith("<!-- Cut: only the last 200 of 250 lines are loaded")
+          expect(content).toContain("- fact 249")
+          expect(content).not.toContain("- fact 49\n")
+          expect(Buffer.byteLength(ConfigInstructionPlugin.capMemory("x".repeat(30_000) + "\ny"))).toBeLessThan(26_000)
+
+          yield* Effect.promise(() => fs.writeFile(plan, "# Plan\n\nNo active plan.\n\n## Done\n\n- [ ] old\n"))
+          yield* emitAndWait({ type: "update", path: plan })
+          expect(((yield* discovery.list()) as InstructionDiscovery.File[]).map((item) => item.path)).toEqual([memory])
+        }).pipe(
+          Effect.provide(
+            instructionLayer({
+              config: path.join(tmp.path, "global"),
+              home: path.join(tmp.path, "home"),
+              locationServiceLayer: Layer.succeed(
+                Location.Service,
+                Location.Service.of(
+                  location({ directory: AbsolutePath.make(project) }, { projectDirectory: AbsolutePath.make(project) }),
                 ),
               ),
             }),
@@ -575,6 +625,8 @@ describe("ConfigInstructionPlugin.Plugin", () => {
             { path: path.join(project, "packages", "CLAUDE.md"), type: "file" },
             { path: path.join(project, "AGENTS.md"), type: "file" },
             { path: path.join(project, "CLAUDE.md"), type: "file" },
+            { path: path.join(project, ".aerless", "memory.md"), type: "file" },
+            { path: path.join(project, ".aerless", "plan.md"), type: "file" },
           ])
         }).pipe(
           Effect.provide(

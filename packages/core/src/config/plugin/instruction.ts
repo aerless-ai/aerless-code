@@ -49,6 +49,10 @@ export const Plugin = define({
         remote: new Map(),
       }
 
+      // Project memory and the unfinished plan: .aerless files at the project root, loaded beside AGENTS.md.
+      const memoryFile = join(root, ".aerless", "memory.md")
+      const planFile = join(root, ".aerless", "plan.md")
+
       const publish = (update: Watcher.Update) => PubSub.publish(changes, update.path).pipe(Effect.asVoid)
       // The ancestor walk can reach the global file when the location sits
       // beneath the global config dir; global: false excludes it there too.
@@ -59,6 +63,7 @@ export const Plugin = define({
               .flatMap((directory) => names.map((name) => join(directory, name)))
               .filter((file) => discovery.global || !globalFiles.includes(file))
           : []),
+        ...(project ? [memoryFile, planFile] : []),
       ]
       for (const file of new Set(candidates)) {
         const updates = yield* watcher.subscribe({ path: file, type: "file" })
@@ -97,6 +102,18 @@ export const Plugin = define({
         const files = yield* Effect.forEach(discovered, read, { concurrency: "unbounded" })
         if (files.some((file) => file === undefined)) return Instructions.unavailable
         return files.filter((file) => file instanceof InstructionDiscovery.File)
+      })
+
+      const memorySource = Effect.fn("ConfigInstructionPlugin.memorySource")(function* () {
+        if (!project) return []
+        const memory = yield* fs.readFileStringSafe(memoryFile)
+        const plan = yield* fs.readFileStringSafe(planFile)
+        return [
+          ...(memory?.trim() ? [new InstructionDiscovery.File({ path: memoryFile, content: capMemory(memory) })] : []),
+          ...(plan !== undefined && hasOpenSteps(plan)
+            ? [new InstructionDiscovery.File({ path: planFile, content: plan })]
+            : []),
+        ]
       })
 
       // Relative patterns search upward from the location to the project root. Without
@@ -198,11 +215,15 @@ export const Plugin = define({
           const sources = yield* Effect.all({
             global: isolate("global", globalSource()),
             project: isolate("project", projectSource()),
+            memory: isolate("memory", memorySource()),
             configured: isolate("configured", configuredSource()),
           })
           loaded.current =
-            Array.isArray(sources.global) && Array.isArray(sources.project) && Array.isArray(sources.configured)
-              ? { type: "available", files: [...sources.global, ...sources.project, ...sources.configured] }
+            Array.isArray(sources.global) && Array.isArray(sources.project) && Array.isArray(sources.memory) && Array.isArray(sources.configured)
+              ? {
+                  type: "available",
+                  files: [...sources.global, ...sources.project, ...sources.memory, ...sources.configured],
+                }
               : { type: "unavailable" }
           if (!file) return
           yield* Effect.logDebug("instructions rescanned", {
@@ -253,6 +274,23 @@ export const Plugin = define({
 function ancestorDirectories(start: string, stop: string): string[] {
   if (sameDirectory(start, stop)) return [start]
   return [start, ...ancestorDirectories(dirname(start), stop)]
+}
+
+export const MEMORY_MAX_LINES = 200
+export const MEMORY_MAX_BYTES = 25 * 1024
+
+/** The newest facts sit at the bottom, so a long memory file keeps its tail. The note tells the agent to tidy it. */
+export function capMemory(text: string) {
+  const lines = text.split("\n")
+  let kept = lines.slice(-MEMORY_MAX_LINES)
+  while (kept.length > 1 && Buffer.byteLength(kept.join("\n")) > MEMORY_MAX_BYTES) kept = kept.slice(1)
+  if (kept.length === lines.length) return text
+  return `<!-- Cut: only the last ${kept.length} of ${lines.length} lines are loaded (limit ${MEMORY_MAX_LINES} lines / 25 KB). Tidy this file: merge duplicates and drop what is stale. -->\n${kept.join("\n")}`
+}
+
+/** A plan is resumed only while its active part (above "## Done") has an unchecked step. */
+export function hasOpenSteps(plan: string) {
+  return /^- \[ \]/m.test(plan.split("\n## Done")[0] ?? "")
 }
 
 function isUrl(source: string) {
