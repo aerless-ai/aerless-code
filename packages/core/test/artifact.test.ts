@@ -30,16 +30,14 @@ const toolPaths = [
 ]
 
 const buildLayer = (artifactsEnabled: boolean, dir: string) => {
-  const entries = artifactsEnabled
-    ? [
-        new Document({
-          type: "document",
-          info: new Info({
-            experimental: new ConfigExperimental.Info({ artifacts: true }),
-          }),
-        }),
-      ]
-    : []
+  const entries = [
+    new Document({
+      type: "document",
+      info: new Info({
+        experimental: new ConfigExperimental.Info({ artifacts: artifactsEnabled }),
+      }),
+    }),
+  ]
   const ref = Location.Ref.make({ directory: AbsolutePath.make(dir) })
   return AppNodeBuilder.build(
     LayerNode.group([
@@ -84,7 +82,8 @@ const callCodeMode = (registry: Tool.Interface, sessionID: Session.ID, name: str
 const it = testEffect(Layer.empty)
 
 describe("experimental.artifacts service and tools", () => {
-  it.live("stays disabled and hides artifact tools when experimental.artifacts is unset", () =>
+  // Aerless turns artifacts on by default (packages/schema/src/config/flag.ts aerlessDefault), so off needs explicit config.
+  it.live("stays disabled and hides artifact tools when experimental.artifacts is false", () =>
     Effect.gen(function* () {
       const dir = (yield* tmpdirScoped("opencode-artifact-off-")).path
       yield* Effect.gen(function* () {
