@@ -1,6 +1,7 @@
 import type { OpenCodeClient } from "@opencode/client/effect"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { Session } from "@opencode/schema/session"
+import type { SessionMessage } from "@opencode/schema/session-message"
 import { FSUtil } from "@opencode/util/fs-util"
 import { DateTime, Effect, Ref, Schema } from "effect"
 import { withTimestampedFallback } from "@opencode/util/session-title-fallback"
@@ -47,6 +48,16 @@ import type { ACPTurn } from "./turn"
 
 const AuthMethodID = "opencode-login"
 
+/** Extension `_aerless/session/revert`: name the message by its id, or by its place counted from the newest (1 = last). */
+export type RevertRequest = {
+  readonly sessionId: string
+  readonly messageId?: string
+  readonly fromEnd?: number
+  /** Put the files back as they were before that message; true unless said otherwise. */
+  readonly files?: boolean
+}
+export type RevertResponse = { readonly messageId: string; readonly text: string; readonly files: readonly string[] }
+
 export interface Interface {
   readonly initialize: (input: InitializeRequest) => Effect.Effect<InitializeResponse>
   readonly authenticate: (input: AuthenticateRequest) => Effect.Effect<AuthenticateResponse, ACPError.Failure>
@@ -62,6 +73,7 @@ export interface Interface {
   ) => Effect.Effect<SetSessionConfigOptionResponse, ACPError.Failure>
   readonly setSessionMode: (input: SetSessionModeRequest) => Effect.Effect<SetSessionModeResponse, ACPError.Failure>
   readonly prompt: (input: PromptRequest, signal: AbortSignal) => Effect.Effect<PromptResponse, ACPError.Failure>
+  readonly revertSession: (input: RevertRequest) => Effect.Effect<RevertResponse, ACPError.Failure>
   readonly steer: (input: ACPTurn.SteeringRequest) => Effect.Effect<ACPTurn.SteeringResponse, ACPError.Failure>
   readonly cancel: (input: CancelNotification) => Effect.Effect<void>
 }
@@ -137,7 +149,7 @@ export function make(input: {
           mcpCapabilities: { http: true, sse: false },
           promptCapabilities: { embeddedContext: true, image: true },
           sessionCapabilities: { additionalDirectories: {}, close: {}, delete: {}, fork: {}, list: {}, resume: {} },
-          _meta: { [ACPCapabilities.ChildSessionUpdates]: true },
+          _meta: { [ACPCapabilities.ChildSessionUpdates]: true, _aerless: { sessionRevert: true } },
         },
         authMethods: [authMethod],
         _meta: { steering: { supported: true } },
@@ -240,6 +252,36 @@ export function make(input: {
       yield* ACPDirectories.activate(input.client, forked, directories)
       const attachment = yield* input.sessions.attach(forked, forked.location.directory, mcpServers)
       return { sessionId: attachment.attached.id, configOptions: attachment.configOptions }
+    }),
+    revertSession: Effect.fnUntraced(function* (params) {
+      const attached = yield* input.sessions.require(params.sessionId)
+      const users: Array<{ readonly id: SessionMessage.ID; readonly text: string }> = []
+      let cursor: string | undefined
+      do {
+        const page = yield* (
+          cursor
+            ? input.client.message.list({ sessionID: attached.id, limit: 200, cursor })
+            : input.client.message.list({ sessionID: attached.id, limit: 200, order: "asc" })
+        ).pipe(Effect.catch(ACPClient.classify))
+        for (const message of page.data) if (message.type === "user") users.push(message)
+        cursor = page.cursor.next ?? undefined
+      } while (cursor)
+      const target =
+        params.messageId !== undefined
+          ? users.find((message) => message.id === params.messageId)
+          : params.fromEnd !== undefined && params.fromEnd >= 1
+            ? users[users.length - params.fromEnd]
+            : undefined
+      if (!target)
+        return yield* new ACPError.InvalidRequestError({
+          message: `message not found: ${params.messageId ?? `${params.fromEnd} from the end`}`,
+          field: params.messageId !== undefined ? "messageId" : "fromEnd",
+        })
+      const staged = yield* input.client.session.revert
+        .stage({ sessionID: attached.id, messageID: target.id, files: params.files })
+        .pipe(Effect.catch(ACPClient.classify))
+      yield* input.client.session.revert.commit({ sessionID: attached.id }).pipe(Effect.catch(ACPClient.classify))
+      return { messageId: target.id, text: target.text, files: (staged.files ?? []).map((file) => file.file) }
     }),
     setSessionConfigOption: Effect.fnUntraced(function* (params) {
       const attached = yield* input.sessions.require(params.sessionId)
