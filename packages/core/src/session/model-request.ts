@@ -89,6 +89,8 @@ export interface Input {
   readonly webSocket?: "session"
   /** Replace every image with its text placeholder, as for a model without image input. */
   readonly textOnlyImages?: boolean
+  /** Replace the images of every message up to this ID with a text placeholder: they made an earlier request too large. */
+  readonly omitImagesThrough?: string
   /** Prompt size, measured by the provider or estimated. The default output limit leaves room for it. */
   readonly inputTokens?: { readonly measured: number; readonly estimated: number }
 }
@@ -255,6 +257,21 @@ export const boundImages = (
   })
 }
 
+/** Replaces the pictures of the messages up to a stored message ID; messages without an ID follow the one before. */
+export const omitImagesThrough = (messages: LLMRequest["messages"], through: string | undefined) => {
+  if (through === undefined) return messages
+  let id = ""
+  let end = 0
+  for (const [index, message] of messages.entries()) {
+    id = message.id ?? id
+    if (id !== "" && id <= through) end = index + 1
+  }
+  const old = replaceMedia(messages.slice(0, end), (media) =>
+    media.mime.toLowerCase().startsWith("image/") ? IMAGE_REMOVED : undefined,
+  )
+  return [...old, ...messages.slice(end)]
+}
+
 type Definitions = PluginHooks.Domains["session"]["context"]["tools"]
 
 /** Builds the model request for each session flow. Each entry runs its own plugin hook. */
@@ -344,15 +361,18 @@ export const layer = Layer.effect(
         system: shaped.system,
         // Strip the stored metadata hooks could read, so it never reaches the provider.
         messages: boundImages(
-          unsupportedParts(
-            shaped.messages.map((message) => {
-              const { metadata, ...rest } = message
-              return metadata === undefined ? message : Message.make(rest)
-            }),
-            input.textOnlyImages
-              ? { ...model.capabilities, input: model.capabilities.input.filter((item) => !item.startsWith("image")) }
-              : model.capabilities,
-            model.model.provider,
+          omitImagesThrough(
+            unsupportedParts(
+              shaped.messages.map((message) => {
+                const { metadata, ...rest } = message
+                return metadata === undefined ? message : Message.make(rest)
+              }),
+              input.textOnlyImages
+                ? { ...model.capabilities, input: model.capabilities.input.filter((item) => !item.startsWith("image")) }
+                : model.capabilities,
+              model.model.provider,
+            ),
+            input.omitImagesThrough,
           ),
           imageLimits,
         ),

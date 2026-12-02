@@ -22,6 +22,18 @@ const RetryMeta = "opencode/retry"
 const ModeMeta = "aerless/mode"
 const CostMeta = "aerless/cost"
 const GoalMeta = "opencode/goal"
+const PicturesOmitted = {
+  "too-large": "Pictures were left out: the request was too large.",
+  "text-only": "Pictures were left out: this model reads text only.",
+} as const
+const decodeNotice = Schema.decodeUnknownOption(
+  Schema.Struct({
+    _aerless: Schema.Struct({
+      notice: Schema.Literal("pictures-omitted"),
+      reason: Schema.Literals(["too-large", "text-only"]),
+    }),
+  }),
+)
 const GoalChanged = `rpc.${Goal.Definition.id}.changed` as const
 const decodeGoalChanged = Schema.decodeUnknownOption(
   Schema.Struct({ sessionID: Schema.String, goal: Schema.NullOr(Goal.State) }),
@@ -328,7 +340,10 @@ function childEvent(state: TurnState, event: OpenCodeEvent, ctx: TurnContext, ch
   switch (event.type) {
     // A sub-agent's requests are charged to the same turn.
     case "session.step.ended":
-      return { state: { ...state, cost: (state.cost ?? 0) + (event.data.mode === undefined ? 0 : event.data.cost) }, outputs: [] }
+      return {
+        state: { ...state, cost: (state.cost ?? 0) + (event.data.mode === undefined ? 0 : event.data.cost) },
+        outputs: [],
+      }
     case "session.execution.started":
       return {
         state: { ...state, openChildren: new Set(state.openChildren).add(child.id) },
@@ -383,6 +398,21 @@ function sessionEvent(state: TurnState, event: OpenCodeEvent, ctx: TurnContext, 
         ACPCompaction.usesStandardUpdates(ctx, child !== undefined),
       )
       return { state, outputs: update ? send(update) : [] }
+    }
+    // The runner leaves pictures out of a request once per turn and says so; the model gets the note, the user this chunk.
+    case "session.synthetic": {
+      const notice = Option.getOrUndefined(decodeNotice(event.data.metadata))?._aerless
+      return {
+        state,
+        outputs: notice
+          ? send({
+              sessionUpdate: "agent_message_chunk",
+              messageId: event.id,
+              content: { type: "text", text: PicturesOmitted[notice.reason] },
+              _meta: { _aerless: notice },
+            })
+          : [],
+      }
     }
     case "session.text.delta":
       return {

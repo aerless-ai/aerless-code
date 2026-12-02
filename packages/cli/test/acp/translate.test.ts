@@ -108,6 +108,28 @@ const rows: Row[] = [
     },
   },
   {
+    name: "tells the user once when pictures were left out, with the reason in _meta",
+    events: live(
+      durableEvent("session.synthetic", {
+        sessionID: root,
+        text: "The request was too large, so the pictures were left out and it was sent again as text.",
+        metadata: { _aerless: { notice: "pictures-omitted", reason: "too-large" } },
+      }),
+      durableEvent("session.synthetic", { sessionID: root, text: "Some other note" }),
+      textDelta(root, "msg_a", "answer"),
+    ),
+    expected: {
+      updates: [
+        {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Pictures were left out: the request was too large." },
+          _meta: { _aerless: { notice: "pictures-omitted", reason: "too-large" } },
+        },
+        { sessionUpdate: "agent_message_chunk", messageId: "msg_a", content: { text: "answer" } },
+      ],
+    },
+  },
+  {
     name: "ends a normal turn with end_turn",
     events: live(stepEnded(root, "msg_1"), succeeded(root)),
     expected: { response: { stopReason: "end_turn", usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } } },
