@@ -3936,7 +3936,7 @@ describe("SessionRunnerLLM", () => {
     expect(s.requests).toHaveLength(2)
     expect(hasMedia(s.requests[0])).toBeTrue()
     expect(hasMedia(s.requests[1])).toBeFalse()
-    expect(userTexts(s.requests[1]).join("\n")).toContain("this model does not support image input")
+    expect(userTexts(s.requests[1]).join("\n")).toContain("This image was removed")
     expect(yield* s.context).toContainEqual(
       expect.objectContaining({ type: "synthetic", text: expect.stringContaining("pictures were left out") }),
     )
@@ -4016,6 +4016,74 @@ describe("SessionRunnerLLM", () => {
 
     expect((yield* s.resume.pipe(Effect.flip)).message).toBe("Too large")
     expect(s.requests).toHaveLength(1)
+  })
+
+  const mediaCount = (request: LLMRequest) =>
+    request.messages.reduce(
+      (total, message) => total + message.content.filter((part) => part.type === "media").length,
+      0,
+    )
+  const refusal = () => Stream.fail(providerRejected({ message: "The model 'x' does not accept images." }))
+
+  scenario("after a text-only recovery, later turns send no picture and make one request", function* (s) {
+    yield* promptWithPicture(s)
+    yield* s.llm.push(refusal(), TestLLM.text("Done", "done"))
+    yield* s.resume
+    yield* s.llm.push(TestLLM.text("Again", "again"))
+    yield* s.runPrompt("Still there?")
+
+    expect(s.requests).toHaveLength(3)
+    expect(mediaCount(s.requests[2])).toBe(0)
+    expect(userTexts(s.requests[2]).join("\n")).toContain("this model does not support image input")
+    // The stored message keeps its picture, and the memory is on the session, so a restart finds it.
+    expect(JSON.stringify(yield* s.context)).toContain(PICTURE)
+    expect((yield* s.session.get(sessionID)).metadata).toEqual({
+      "aerless/images": { textOnly: { providerID: "fake", id: "fake-model" } },
+    })
+  })
+
+  scenario("a model change clears the text-only memory, so a new picture is sent", function* (s) {
+    yield* promptWithPicture(s)
+    yield* s.llm.push(refusal(), TestLLM.text("Done", "done"))
+    yield* s.resume
+    yield* s.bus.publish(SessionEvent.ModelSelected, {
+      sessionID,
+      model: { id: ID.make("replacement"), providerID: Provider.ID.make("fake") },
+    })
+    yield* s.llm.push(TestLLM.text("Seen", "seen"))
+    yield* promptWithPicture(s)
+    yield* s.resume
+
+    expect(s.requests).toHaveLength(3)
+    expect(mediaCount(s.requests[2])).toBe(2)
+    expect((yield* s.session.get(sessionID)).metadata ?? {}).toEqual({})
+  })
+
+  scenario("after a too large recovery, old pictures stay text and a newly attached one is sent", function* (s) {
+    yield* promptWithPicture(s)
+    yield* s.llm.push(Stream.fail(payloadTooLarge()), TestLLM.text("Done", "done"))
+    yield* s.resume
+    yield* s.llm.push(TestLLM.text("Seen", "seen"))
+    yield* promptWithPicture(s)
+    yield* s.resume
+
+    expect(s.requests).toHaveLength(3)
+    expect(mediaCount(s.requests[2])).toBe(1)
+    expect(userTexts(s.requests[2]).join("\n")).toContain("This image was removed")
+  })
+
+  scenario("tells the user once, with the reason, when pictures are left out", function* (s) {
+    yield* promptWithPicture(s)
+    yield* s.llm.push(refusal(), TestLLM.text("Done", "done"))
+    yield* s.resume
+    yield* s.llm.push(TestLLM.text("Again", "again"))
+    yield* s.runPrompt("Still there?")
+
+    const notices = (yield* s.context).filter(
+      (message) => message.type === "synthetic" && message.metadata?._aerless !== undefined,
+    )
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).toMatchObject({ metadata: { _aerless: { notice: "pictures-omitted", reason: "text-only" } } })
   })
 
   scenario("does not recover provider context overflow when automatic compaction is disabled", function* (s) {

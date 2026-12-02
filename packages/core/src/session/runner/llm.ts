@@ -27,6 +27,7 @@ import { Snapshot } from "../../snapshot.js"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { llmClient } from "../../effect/app-node-platform.js"
 import { StepFailedError } from "../error.js"
+import { SessionImageRecovery } from "./image-recovery.js"
 import { SessionRunnerRetry } from "./retry.js"
 import { SessionStep } from "./step.js"
 import { PersistentPty } from "../../persistent-pty/index.js"
@@ -213,7 +214,8 @@ const layer = Layer.effect(
         ),
       )
 
-      const images = { textOnly: false }
+      // A recovery is tried once per turn; what it learned is kept on the session.
+      const images = { recovered: false }
       while (true) {
         const next = yield* advanceToStep()
         if (next._tag !== "Ready") return next
@@ -234,12 +236,18 @@ const layer = Layer.effect(
       return selected
     })
 
+    const rememberImages = (session: SessionSchema.Info, memory: SessionImageRecovery.Memory | undefined) =>
+      bus.publish(SessionEvent.MetadataUpdated, {
+        sessionID: session.id,
+        metadata: SessionImageRecovery.store(session.metadata, memory),
+      })
+
     /** Owns logical Step policy; each attempt owns its streaming, tools, and durable settlement. */
     const runStep = Effect.fn("SessionRunner.runStep")(function* (
       first: SessionContext.Loaded,
       step: number,
       interruption: DrainInput["interruption"],
-      images: { textOnly: boolean },
+      images: { recovered: boolean },
     ) {
       const sessionID = first.session.id
       let assistantMessageID = SessionMessage.ID.create()
@@ -252,6 +260,9 @@ const layer = Layer.effect(
         // Reuse boundary preparation once; retries refresh context without delivering more input.
         const loaded = initial ?? (yield* prepareContext(sessionID).pipe(Effect.flatMap(context.load)))
         initial = undefined
+        const stored = SessionImageRecovery.recall(loaded.session.metadata)
+        const memory = SessionImageRecovery.forModel(stored, loaded.model.ref)
+        if (memory !== stored) yield* rememberImages(loaded.session, memory)
         const estimate = SessionCompaction.estimatePrompt(loaded)
         const compacted = yield* compaction.compact({ reason: "auto", context: loaded, estimate })
         if (compacted.status === "failed") return yield* new StepFailedError({ error: compacted.error })
@@ -281,7 +292,8 @@ const layer = Layer.effect(
             // Keep tool definitions on the final Step to preserve the provider's cached prefix.
             toolChoice: stepLimitReached ? "none" : undefined,
             webSocket: "session",
-            textOnlyImages: images.textOnly,
+            textOnlyImages: memory?.textOnly !== undefined,
+            omitImagesThrough: memory?.omitThrough,
             inputTokens: estimate,
           })
           .pipe(
@@ -319,7 +331,7 @@ const layer = Layer.effect(
               retry: proposed,
             }),
           recoverContinuation,
-          recoverImages: !images.textOnly,
+          recoverImages: !images.recovered,
           recoverOverflow: Effect.suspend(() =>
             recoverOverflow
               ? compaction
@@ -386,9 +398,14 @@ const layer = Layer.effect(
             recoverContinuation = false
           }),
           TextOnlyImages: Effect.fnUntraced(function* (outcome) {
-            // Once per turn: later steps keep sending text, and a second failure surfaces as an error.
-            images.textOnly = true
-            yield* bus.publish(SessionEvent.Synthetic, { sessionID, text: outcome.note })
+            // Once per turn: a second failure surfaces as an error. Later requests start as this resend does.
+            images.recovered = true
+            yield* rememberImages(loaded.session, SessionImageRecovery.learn(memory, outcome, loaded.model.ref))
+            yield* bus.publish(SessionEvent.Synthetic, {
+              sessionID,
+              text: outcome.note,
+              metadata: { _aerless: { notice: "pictures-omitted", reason: outcome.reason } },
+            })
             assistantMessageID = SessionMessage.ID.create()
           }),
         })
