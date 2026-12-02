@@ -36,9 +36,12 @@ const EXTENSIONS: Record<string, string> = {
   "image/gif": ".gif",
 }
 
+export const ASPECT_RATIOS = ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9"] as const
+
 export const description = [
   "Generates a new image, or edits existing ones.",
   "Only call this when the user asks you to create or edit an image. If you think an image would help but the user didn't ask for one, ask them first instead of generating it.",
+  'Pick aspect_ratio to fit what the user said: "wallpaper", "desktop" or "banner" is 16:9 (21:9 for ultrawide), "phone", "story" or "reel" is 9:16, "square" or "avatar" is 1:1, "portrait" or "poster" is 3:4 or 2:3, "landscape" or "photo" is 4:3 or 3:2. Leave it out when the user gave no hint.',
   "Images you pass are used as the source to edit, or as references for style and subject.",
   "Each call makes one image. For several images, call it once per image.",
   "It runs in the background: the call starts a job and returns right away, and you are notified automatically when the image is saved, with its path. Never poll, sleep, or check for the file while you wait.",
@@ -55,6 +58,10 @@ export const Input = Schema.Struct({
   ).annotate({
     description:
       "Images to edit, or to use as references for style and subject when creating a new image, in order. Local file paths (relative to the session directory or absolute) or http(s) URLs.",
+  }),
+  aspect_ratio: Schema.optionalKey(Schema.Literals(ASPECT_RATIOS)).annotate({
+    description:
+      "Shape of the image as width:height. The closest size the image model offers is used. Leave it out unless the user's words imply a shape.",
   }),
   model: Schema.optionalKey(Schema.String).annotate({
     description:
@@ -304,6 +311,7 @@ export const Plugin = {
                     }),
                     prompt: input.prompt,
                     n: 1,
+                    ...(input.aspect_ratio ? { aspect: input.aspect_ratio } : {}),
                     ...(images ? { images } : {}),
                   })
                   .pipe(
