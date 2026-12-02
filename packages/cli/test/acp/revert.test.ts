@@ -96,4 +96,45 @@ describe("acp _aerless/session/revert over the wire", () => {
     })
     expect(acp.server.reverts).toEqual([])
   })
+
+  test("reverts when the expected text matches after trimming and collapsing whitespace", async () => {
+    await using acp = await startSession()
+    seed(acp)
+
+    const reply = await acp.requestExt("_aerless/session/revert", {
+      sessionId: acp.sessionId,
+      fromEnd: 2,
+      expectText: "\n  second  ",
+    })
+
+    expect(reply).toMatchObject({ messageId: "msg_2", text: "second" })
+    expect(ids(acp)).toEqual(["msg_1", "msg_a1"])
+  })
+
+  test("compares only the first 200 characters", async () => {
+    await using acp = await startSession()
+    const long = "x".repeat(200)
+    acp.server.messages.set(acp.sessionId, [
+      { id: "msg_1", type: "user", text: `${long} pasted tail`, time: { created: 1 } },
+    ] as never)
+
+    await acp.requestExt("_aerless/session/revert", { sessionId: acp.sessionId, fromEnd: 1, expectText: long })
+
+    expect(ids(acp)).toEqual([])
+  })
+
+  test("reverts nothing and refuses when the expected text differs", async () => {
+    await using acp = await startSession()
+    seed(acp)
+
+    for (const target of [{ messageId: "msg_2" }, { fromEnd: 2 }]) {
+      expect(
+        await rpcError(
+          acp.requestExt("_aerless/session/revert", { sessionId: acp.sessionId, ...target, expectText: "other" }),
+        ),
+      ).toMatchObject({ code: -32602, data: { field: "expectText" } })
+    }
+    expect(acp.server.reverts).toEqual([])
+    expect(ids(acp)).toEqual(["msg_1", "msg_a1", "msg_2", "msg_a2", "msg_3"])
+  })
 })
