@@ -112,12 +112,28 @@ export function make(input: {
     yield* input.sessions.select(attached, change)
   })
 
-  const getSession = Effect.fnUntraced(function* (sessionId: string, cwd: string) {
+  const findSession = Effect.fnUntraced(function* (sessionId: string) {
     const sessionID = yield* ACPClient.decodeSessionID(sessionId)
-    const session = yield* input.client.session.get({ sessionID }).pipe(Effect.catch(ACPClient.classify))
+    return yield* input.client.session.get({ sessionID }).pipe(Effect.catch(ACPClient.classify))
+  })
+  const getSession = Effect.fnUntraced(function* (sessionId: string, cwd: string) {
+    const session = yield* findSession(sessionId)
     if (FSUtil.resolve(cwd) !== FSUtil.resolve(session.location.directory))
       return yield* new ACPError.SessionDirectoryMismatchError({ sessionId, cwd })
     return session
+  })
+
+  // A move lands through the session's inbox, so the new folder shows once the session reads back with it.
+  const relocate = Effect.fnUntraced(function* (session: Session.Info, cwd: string) {
+    yield* input.client.session
+      .move({ sessionID: session.id, directory: AbsolutePath.make(cwd) })
+      .pipe(Effect.catch(ACPClient.classify))
+    for (let tries = 0; tries < 100; tries++) {
+      const current = yield* input.client.session.get({ sessionID: session.id }).pipe(Effect.catch(ACPClient.classify))
+      if (FSUtil.resolve(current.location.directory) === FSUtil.resolve(cwd)) return current
+      yield* Effect.sleep("50 millis")
+    }
+    return yield* new ACPError.ServiceFailureError({ safeMessage: "The forked chat could not move to its folder." })
   })
 
   // Clients often open a session and close it without prompting; closing removes those instead of keeping an empty session.
@@ -154,7 +170,7 @@ export function make(input: {
           mcpCapabilities: { http: true, sse: false },
           promptCapabilities: { embeddedContext: true, image: true },
           sessionCapabilities: { additionalDirectories: {}, close: {}, delete: {}, fork: {}, list: {}, resume: {} },
-          _meta: { [ACPCapabilities.ChildSessionUpdates]: true, _aerless: { sessionRevert: true } },
+          _meta: { [ACPCapabilities.ChildSessionUpdates]: true, _aerless: { sessionRevert: true, forkDirectory: true } },
         },
         authMethods: [authMethod],
         _meta: { steering: { supported: true } },
@@ -251,8 +267,15 @@ export function make(input: {
     forkSession: Effect.fnUntraced(function* (params) {
       const directories = yield* ACPDirectories.parse(params.cwd, params.additionalDirectories)
       const mcpServers = yield* supportedMcpServers(params.mcpServers)
-      const session = yield* getSession(params.sessionId, params.cwd)
-      const forked = yield* input.client.session.fork({ sessionID: session.id }).pipe(Effect.catch(ACPClient.classify))
+      // `cwd` is the fork's folder, which may differ from the source's: a fork cut into its own worktree.
+      const session = yield* findSession(params.sessionId)
+      const copy = yield* input.client.session.fork({ sessionID: session.id }).pipe(Effect.catch(ACPClient.classify))
+      const forked =
+        FSUtil.resolve(params.cwd) === FSUtil.resolve(copy.location.directory)
+          ? copy
+          : yield* relocate(copy, params.cwd).pipe(
+              Effect.onError(() => input.client.session.remove({ sessionID: copy.id }).pipe(Effect.ignore)),
+            )
       // Forks inherit the source's grants; replace them with this request's.
       yield* ACPDirectories.activate(input.client, forked, directories)
       const attachment = yield* input.sessions.attach(forked, forked.location.directory, mcpServers)
