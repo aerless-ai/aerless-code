@@ -101,11 +101,14 @@ describe("Zsh parenthesized loop acceptance", () => {
   })
 })
 
+// macOS ships bash 3.2, which cannot parse this syntax or `wait` a process substitution: skip there.
+const oldBash = !!Bun.which("bash") && Number(Bun.spawnSync(["bash", "-c", "echo ${BASH_VERSINFO[0]}"]).stdout.toString()) < 4
+
 describe("real-shell compound syntax", () => {
   for (const shell of ["bash", "zsh"]) {
     const executable = Bun.which(shell)
     test
-      .skipIf(!executable)
+      .skipIf(!executable || (shell === "bash" && oldBash))
       .each([
         ...bodies.map((body) => `probe() ${body}; probe`),
         ...bodies.map((body) => `printf '%s' "$(probe() ${body}; probe)"`),

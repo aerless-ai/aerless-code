@@ -10,6 +10,7 @@ import { ConfigEntryObserver } from "../../config/plugin/entry-observer.js"
 import { Flag } from "../../flag.js"
 import { Location } from "../../location.js"
 import { Permission } from "../../permission.js"
+import { Session } from "../../session.js"
 import DESCRIPTION from "../todowrite.txt"
 
 export const name = "todowrite"
@@ -78,6 +79,7 @@ export const Plugin = {
     const flags = yield* Flag.Service
     const fs = yield* FSUtil.Service
     const location = yield* Location.Service
+    const sessions = yield* Session.Service
     const enabled = () => flags.resolve(loaded.entries).todo.enabled
 
     yield* ctx.tool
@@ -100,8 +102,10 @@ export const Plugin = {
               .pipe(
                 Effect.mapError((error) => new ToolFailure({ message: "Unable to update todos", error })),
                 // The plan also lives in the project so work can resume after a restart. Best effort.
+                // Only the top-level session owns it: a helper agent's small list must not overwrite it.
                 Effect.tap(() =>
                   Effect.gen(function* () {
+                    if ((yield* sessions.get(context.sessionID)).parentID) return
                     const file = path.join(location.project.directory, planFile)
                     const existing = (yield* fs.readFileStringSafe(file)) ?? ""
                     const date = new Date(yield* Clock.currentTimeMillis).toISOString().slice(0, 10)
