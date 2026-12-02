@@ -42,11 +42,17 @@ const it = testEffect(
   ]),
 )
 
+const childID = Session.ID.make("ses_todo_child")
+const sessions = Layer.succeed(Session.Service, {
+  get: (id: Session.ID) => Effect.succeed({ parentID: id === childID ? sessionID : undefined }),
+} as unknown as Session.Interface)
+
 const setup = (experimental: ConfigExperimental.Info | undefined) =>
   Effect.gen(function* () {
     yield* registerToolPlugin(TodoTool.Plugin, { event: { subscribe: () => Stream.never } }).pipe(
       Effect.provide(Flag.testLayer([document(experimental)])),
       Effect.provide(permissionLayer({ assert: () => Effect.void })),
+      Effect.provide(sessions),
     )
     return yield* Tool.Service
   })
@@ -124,6 +130,20 @@ describe("renderPlan", () => {
       const location = yield* Location.Service
       const file = path.join(location.project.directory, TodoTool.planFile)
       expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe("# Plan\n\nGoal: G\n- [ ] step 0\n")
+    }),
+  )
+
+  it.effect("a child session's todos leave the project plan unchanged", () =>
+    Effect.gen(function* () {
+      const registry = yield* setup(enabled)
+      const file = path.join((yield* Location.Service).project.directory, TodoTool.planFile)
+      const before = yield* Effect.promise(() => fs.readFile(file, "utf8"))
+      yield* executeTool(registry, {
+        sessionID: childID,
+        ...toolIdentity,
+        call: { type: "tool-call", id: "call-child", name: TodoTool.name, input: { todos: steps("pending"), goal: "Helper" } },
+      })
+      expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe(before)
     }),
   )
 })
