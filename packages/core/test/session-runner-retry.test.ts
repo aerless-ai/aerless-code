@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { AIError, ProviderInternalError, QuotaExceededError, RateLimitError, TransportError } from "@opencode/ai/effect"
+import { AIError, HttpContext, ProviderInternalError, QuotaExceededError, RateLimitError, TransportError } from "@opencode/ai/effect"
 import { ModelRetry } from "@opencode/core/model-retry"
 import { Agent } from "@opencode/schema/agent"
 import { Model } from "@opencode/schema/model"
@@ -15,6 +15,14 @@ const timeout = new AIError({
   reason: new TransportError({ message: "Timed out", transport: "http", operation: "request", code: "Timeout" }),
 })
 const internal = new AIError({ reason: new ProviderInternalError({ message: "internal" }) })
+const serverError = (status: number, retryAfterMs?: number) =>
+  new AIError({
+    reason: new ProviderInternalError({
+      message: "internal",
+      retryAfterMs,
+      http: new HttpContext({ url: "https://provider.example/v1", status, headers: {} }),
+    }),
+  })
 const dnsFailure = new AIError({
   reason: new TransportError({
     message: "getaddrinfo ENOTFOUND opencode.ai",
@@ -61,6 +69,14 @@ describe("SessionRunnerRetry.policy", () => {
   it.effect("keeps the general allowance for other transient failures", () =>
     Effect.gen(function* () {
       expect(yield* decisions(internal, 11)).toEqual([...Array(10).fill(true), false])
+    }),
+  )
+
+  it.effect("stops a plain 500 after three retries but not a 503 or a 500 with Retry-After", () =>
+    Effect.gen(function* () {
+      expect(yield* decisions(serverError(500), 5)).toEqual([true, true, true, false, false])
+      expect(yield* decisions(serverError(503), 5)).toEqual(Array(5).fill(true))
+      expect(yield* decisions(serverError(500, 1_000), 5)).toEqual(Array(5).fill(true))
     }),
   )
 

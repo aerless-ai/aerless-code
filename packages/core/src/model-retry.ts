@@ -78,12 +78,16 @@ const MAX_TIMEOUT_RETRIES = 3
 // A refused connection will not clear itself in seconds: after a couple of quick retries the caller should say so.
 const MAX_REFUSED_RETRIES = 2
 
+// A plain 500 with no Retry-After is usually a server bug, not a blip: stop after a few tries instead of ten.
+const MAX_SERVER_ERROR_RETRIES = 3
+
 export const policy = Effect.gen(function* () {
   const step = yield* Schedule.toStep(schedule)
   const unreachable = yield* Schedule.toStep(unreachableSchedule)
   let attempt = 1
   let timeouts = 0
   let refused = 0
+  let serverErrors = 0
   return (input: Input) =>
     Effect.gen(function* () {
       if (asksForLongWait(input)) return undefined
@@ -97,10 +101,16 @@ export const policy = Effect.gen(function* () {
       attempt++
       if (input.cause.reason._tag === "Transport" && input.cause.reason.code === "Timeout") timeouts++
       if (input.cause.reason._tag === "Transport" && input.cause.reason.code === "ECONNREFUSED") refused++
+      if (
+        input.cause.reason._tag === "ProviderInternal" &&
+        input.cause.reason.http?.status === 500 &&
+        input.cause.reason.retryAfterMs === undefined
+      )
+        serverErrors++
       return {
         attempt,
         delay: Math.ceil(Duration.toMillis(duration)),
-        retry: input.retry && timeouts <= MAX_TIMEOUT_RETRIES && refused <= MAX_REFUSED_RETRIES,
+        retry: input.retry && timeouts <= MAX_TIMEOUT_RETRIES && refused <= MAX_REFUSED_RETRIES && serverErrors <= MAX_SERVER_ERROR_RETRIES,
       }
     })
 })

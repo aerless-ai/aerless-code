@@ -46,7 +46,7 @@ impl RpcError {
 }
 
 fn with_detail(base: &str, detail: &str) -> String {
-    if detail.is_empty() {
+    if detail.is_empty() || detail.trim_end_matches('.').eq_ignore_ascii_case(base) {
         return base.to_owned();
     }
     format!("{base}: {detail}")
