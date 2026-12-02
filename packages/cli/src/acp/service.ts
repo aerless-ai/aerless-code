@@ -48,11 +48,16 @@ import type { ACPTurn } from "./turn"
 
 const AuthMethodID = "opencode-login"
 
+// Compared on the first 200 characters, so attachments and long pastes do not matter.
+const comparable = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 200)
+
 /** Extension `_aerless/session/revert`: name the message by its id, or by its place counted from the newest (1 = last). */
 export type RevertRequest = {
   readonly sessionId: string
   readonly messageId?: string
   readonly fromEnd?: number
+  /** The text the caller believes that message has; a different one reverts nothing. */
+  readonly expectText?: string
   /** Put the files back as they were before that message; true unless said otherwise. */
   readonly files?: boolean
 }
@@ -276,6 +281,11 @@ export function make(input: {
         return yield* new ACPError.InvalidRequestError({
           message: `message not found: ${params.messageId ?? `${params.fromEnd} from the end`}`,
           field: params.messageId !== undefined ? "messageId" : "fromEnd",
+        })
+      if (params.expectText !== undefined && comparable(params.expectText) !== comparable(target.text))
+        return yield* new ACPError.InvalidRequestError({
+          message: "the message is not the one expected",
+          field: "expectText",
         })
       const staged = yield* input.client.session.revert
         .stage({ sessionID: attached.id, messageID: target.id, files: params.files })

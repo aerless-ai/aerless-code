@@ -156,6 +156,7 @@ const Revert = Schema.Struct({
   sessionId: Schema.String,
   messageId: Schema.optional(Schema.String),
   fromEnd: Schema.optional(Schema.Int),
+  expectText: Schema.optional(Schema.String),
   files: Schema.optional(Schema.Boolean),
 }).check(
   Schema.makeFilter(
