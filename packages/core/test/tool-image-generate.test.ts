@@ -20,7 +20,7 @@ import { Document, Event, Info } from "@opencode/schema/config"
 import { ConfigExperimental } from "@opencode/schema/config/experimental"
 import type { ImageRequest, ImageResult } from "@opencode/schema/generate"
 import { Global } from "@opencode/util/global"
-import { Effect, Layer, Schedule, Stream } from "effect"
+import { Effect, Layer, Schedule, Schema, Stream } from "effect"
 import { testEffect } from "./lib/effect"
 import { permissionLayer } from "./lib/permission"
 import { executeTool, toolDefinitions, toolIdentity } from "./lib/tool"
@@ -443,6 +443,23 @@ describe("generate_image", () => {
       expect(text(fallback)).toContain('test/painter#bogus has no variant "bogus"; used ')
       yield* notice(fallback)
       expect(fixture.requests.at(-1)?.model.variant).toBeUndefined()
+    }),
+  )
+
+  it.live("passes aspect_ratio on as the request's aspect, and offers only the eight ratios", () =>
+    Effect.gen(function* () {
+      yield* imageModel("test", "painter")
+      const { run, notice } = yield* setup()
+      const wide = yield* run({ prompt: "a wallpaper", aspect_ratio: "16:9" })
+      yield* notice(wide)
+      expect(fixture.requests.at(-1)?.aspect).toBe("16:9")
+      const plain = yield* run({ prompt: "a cat" })
+      yield* notice(plain)
+      expect(fixture.requests.at(-1)?.aspect).toBeUndefined()
+      expect(JSON.stringify(Schema.toJsonSchemaDocument(ImageGenerateTool.Input))).toContain(
+        '["1:1","16:9","9:16","4:3","3:4","3:2","2:3","21:9"]',
+      )
+      expect(ImageGenerateTool.description).toContain("wallpaper")
     }),
   )
 
