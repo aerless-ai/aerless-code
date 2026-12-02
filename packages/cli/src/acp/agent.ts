@@ -16,6 +16,7 @@ import { ACPCatalog } from "./catalog"
 import { ACPClient } from "./client"
 import { ACPConnection } from "./connection"
 import { ACPError } from "./error"
+import type * as ACPProviders from "./providers"
 import { ACPService } from "./service"
 import { ACPSessions } from "./sessions"
 import { ACPTurn } from "./turn"
@@ -132,6 +133,27 @@ export const connect = Effect.fnUntraced(function* (client: OpenCodeClient, stre
       spanName("_aerless/session/revert"),
     ),
   )
+  app.onRequest(
+    "_aerless/providers/list",
+    (params: unknown) => params,
+    handle<unknown, ReadonlyArray<ACPProviders.ProviderSummary>>((service) => service.listProviders())(
+      spanName("_aerless/providers/list"),
+    ),
+  )
+  app.onRequest(
+    "_aerless/providers/connect",
+    parseConnect,
+    handle<ACPProviders.ConnectRequest, ReadonlyArray<ACPProviders.ProviderModel>>((service, ctx) =>
+      service.connectProvider(ctx.params),
+    )(spanName("_aerless/providers/connect")),
+  )
+  app.onRequest(
+    "_aerless/providers/disconnect",
+    parseDisconnect,
+    handle<ACPProviders.DisconnectRequest, {}>((service, ctx) => service.disconnectProvider(ctx.params))(
+      spanName("_aerless/providers/disconnect"),
+    ),
+  )
   const acp = ACPConnection.make(app, stream)
   const connection = acp.connection
   const sessions = yield* ACPSessions.make({ client, connection, catalog })
@@ -168,6 +190,22 @@ const Revert = Schema.Struct({
 
 function parseRevert(params: unknown) {
   return Schema.decodeUnknownResult(Revert)(params).pipe(
+    Result.getOrThrowWith((error) => RequestError.invalidParams({ details: error.message })),
+  )
+}
+
+const Connect = Schema.Struct({ providerId: Schema.String, apiKey: Schema.String })
+const Disconnect = Schema.Struct({ providerId: Schema.String })
+
+function parseConnect(params: unknown) {
+  return Schema.decodeUnknownResult(Connect)(params).pipe(
+    // Not `error.message`: a decode message can quote the offending value, and a key must never be echoed.
+    Result.getOrThrowWith(() => RequestError.invalidParams({ details: "providerId and apiKey are required" })),
+  )
+}
+
+function parseDisconnect(params: unknown) {
+  return Schema.decodeUnknownResult(Disconnect)(params).pipe(
     Result.getOrThrowWith((error) => RequestError.invalidParams({ details: error.message })),
   )
 }
