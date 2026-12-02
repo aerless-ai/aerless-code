@@ -351,6 +351,8 @@ const runPermissionCommand = (
     return { exit, requests }
   }).pipe(Effect.scoped, Effect.timeout(Duration.seconds(15)))
 
+// macOS ships bash 3.2, which cannot parse this syntax or `wait` a process substitution: skip there.
+const oldBash = !!Bun.which("bash") && Number(Bun.spawnSync(["bash", "-c", "echo ${BASH_VERSINFO[0]}"]).stdout.toString()) < 4
 describe("ShellTool scanner permissions", () => {
   const test = isWindows || !Bun.which("sh") ? permissionIt.live.skip : permissionIt.live
 
@@ -693,7 +695,7 @@ describe("ShellTool conditional process substitution", () => {
     ))
 
   for (const reply of ["reject", "once", "always"] as const) {
-    test(`conditional substitutions respect ${reply}`, () =>
+    ;(reply !== "reject" && oldBash ? permissionIt.live.skip : test)(`conditional substitutions respect ${reply}`, () =>
       withScanner(
         (registry, directory) =>
           Effect.gen(function* () {
