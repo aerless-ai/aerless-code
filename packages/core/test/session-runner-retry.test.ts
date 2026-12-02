@@ -99,10 +99,10 @@ describe("SessionRunnerRetry.policy", () => {
     }),
   )
 
-  it.effect("keeps a refused connection off the unreachable schedule and retries it twice", () =>
+  it.effect("keeps a refused connection off the unreachable schedule and retries it five times", () =>
     Effect.gen(function* () {
       expect(ModelRetry.isUnreachable(refused)).toBe(false)
-      expect(yield* decisions(refused, 4)).toEqual([true, true, false, false])
+      expect(yield* decisions(refused, 7)).toEqual([true, true, true, true, true, false, false])
     }),
   )
 

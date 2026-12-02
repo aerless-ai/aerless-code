@@ -75,8 +75,9 @@ const unreachableSchedule = Schedule.max([
 // dead provider hold a call for most of an hour. Cap those attempts well below it.
 const MAX_TIMEOUT_RETRIES = 3
 
-// A refused connection will not clear itself in seconds: after a couple of quick retries the caller should say so.
-const MAX_REFUSED_RETRIES = 2
+// A refused connection usually means the service is restarting: give it the same five tries a 502 gets
+// (about half a minute), then let the caller say so. The desktop shows both as one kind of failure.
+const MAX_REFUSED_RETRIES = 5
 
 // A plain 500 with no Retry-After is usually a server bug, not a blip: stop after a few tries instead of ten.
 const MAX_SERVER_ERROR_RETRIES = 3
