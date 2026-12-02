@@ -81,9 +81,6 @@ describe("acp session lifecycle over the wire", () => {
       await rpcError(acp.request("session/load", { cwd: "/elsewhere", sessionId: "ses_loaded", mcpServers: [] })),
     ).toMatchObject({ code: -32602, data: { sessionId: "ses_loaded", cwd: "/elsewhere" } })
     const sessions = new Set(acp.server.sessions.keys())
-    expect(
-      await rpcError(acp.request("session/fork", { cwd: "/elsewhere", sessionId: "ses_loaded", mcpServers: [] })),
-    ).toMatchObject({ code: -32602, data: { sessionId: "ses_loaded", cwd: "/elsewhere" } })
     expect(new Set(acp.server.sessions.keys())).toEqual(sessions)
     expect(
       await rpcError(acp.request("session/load", { cwd: "/workspace", sessionId: "ses_missing", mcpServers: [] })),
@@ -111,6 +108,36 @@ describe("acp session lifecycle over the wire", () => {
       messageId: "msg_0",
       content: { type: "text", text: "message 0" },
     })
+  })
+
+  test("a fork cut into another folder carries the whole conversation there and says it can", async () => {
+    await using acp = await startWire()
+    acp.server.sessions.set("ses_source", makeSession("ses_source"))
+    acp.server.messages.set("ses_source", [{ id: "msg_0", type: "user", text: "hello", time: { created: 0 } }])
+    const initialized = await acp.initialize()
+
+    const forked = await acp.request("session/fork", { cwd: "/workspace-fork", sessionId: "ses_source", mcpServers: [] })
+
+    expect(initialized.agentCapabilities?._meta).toMatchObject({ _aerless: { forkDirectory: true } })
+    expect(acp.server.sessions.get(forked.sessionId)?.location.directory).toBe("/workspace-fork")
+    expect(acp.server.messages.get(forked.sessionId)).toEqual(acp.server.messages.get("ses_source"))
+    expect(acp.server.sessions.get("ses_source")?.location.directory).toBe("/workspace")
+  })
+
+  test("a fork that cannot move leaves no copy behind", async () => {
+    await using acp = await startWire({
+      fetch: (request) =>
+        request.path.endsWith("/move")
+          ? Response.json({ _tag: "InvalidRequestError", message: "Directory does not exist" }, { status: 400 })
+          : undefined,
+    })
+    acp.server.sessions.set("ses_source", makeSession("ses_source"))
+    await acp.initialize()
+    const sessions = new Set(acp.server.sessions.keys())
+
+    await rpcError(acp.request("session/fork", { cwd: "/missing", sessionId: "ses_source", mcpServers: [] }))
+
+    expect(new Set(acp.server.sessions.keys())).toEqual(sessions)
   })
 
   test("publishes a session's commands after the response that attaches it", async () => {
