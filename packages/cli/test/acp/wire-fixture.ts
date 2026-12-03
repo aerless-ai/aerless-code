@@ -87,7 +87,7 @@ const CreateBody = Schema.Struct({
   permissions: Schema.optional(Permissions),
   metadata: Schema.optional(Metadata),
 })
-const UpdateBody = Schema.Struct({ permissions: Schema.optional(Permissions), metadata: Schema.optional(Metadata) })
+const UpdateBody = Schema.Struct({ title: Schema.optional(Schema.String), permissions: Schema.optional(Permissions), metadata: Schema.optional(Metadata) })
 const ModelBody = Schema.Struct({
   model: Schema.Struct({ providerID: Schema.String, id: Schema.String, variant: Schema.optional(Schema.String) }),
 })
@@ -851,6 +851,7 @@ function startServer(options: WireOptions, changed: () => void) {
           if (!session) return notFound(req.params.sessionID)
           fake.sessions.set(session.id, {
             ...session,
+            ...(input.title !== undefined ? { title: input.title } : {}),
             ...(input.permissions ? { permissions: input.permissions } : {}),
             ...(input.metadata ? { metadata: input.metadata } : {}),
           })

@@ -33,6 +33,7 @@ import type { Content } from "@opencode/schema/tool"
 import { Cause, Context, Effect, Layer, Option, Result, Stream } from "effect"
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
+import { isFallbackTitle } from "@opencode/util/session-title-fallback"
 import { App } from "../app.js"
 import { Image } from "../image.js"
 import { Instructions } from "../instructions/index.js"
@@ -272,6 +273,24 @@ export const omitImagesThrough = (messages: LLMRequest["messages"], through: str
   return [...old, ...messages.slice(end)]
 }
 
+const TITLE_HEADER_LENGTH = 80
+
+/**
+ * The chat name the AERLESS gateway shows in the admin panel: the session title, cut to 80 characters
+ * (by code point) and URI-encoded so the header stays ASCII. Sent only to the `aerless` provider, never for
+ * a placeholder title, a title request, or a child session (its title would cost a database read; the gateway
+ * folds children into the parent chat by the parent id header).
+ */
+export const aerlessTitleHeader = (
+  session: Pick<SessionSchema.Info, "title" | "parentID">,
+  providerID: string,
+  kind: SessionRequestKind,
+): Record<string, string> => {
+  const title = session.title?.trim()
+  if (providerID !== "aerless" || kind === "title" || session.parentID || !title || isFallbackTitle(title)) return {}
+  return { "x-aerless-session-title": encodeURIComponent(Array.from(title).slice(0, TITLE_HEADER_LENGTH).join("")) }
+}
+
 type Definitions = PluginHooks.Domains["session"]["context"]["tools"]
 
 /** Builds the model request for each session flow. Each entry runs its own plugin hook. */
@@ -354,6 +373,7 @@ export const layer = Layer.effect(
           "x-opencode-project": session.projectID,
           "x-opencode-session": affinity,
           "x-opencode-client": app.name,
+          ...aerlessTitleHeader(session, model.ref.providerID, kind),
         },
         // TODO: Persist cache lineage so nested forks reuse the root session's cache key.
         promptCacheKey: /^ses_[0-9a-f]{64}$/.test(affinity) ? affinity.slice(4) : affinity,
