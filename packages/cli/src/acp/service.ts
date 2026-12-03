@@ -64,6 +64,9 @@ export type RevertRequest = {
 }
 export type RevertResponse = { readonly messageId: string; readonly text: string; readonly files: readonly string[] }
 
+/** Extension `_aerless/session/rename`: the chat's title, as the app shows it to the user. */
+export type RenameRequest = { readonly sessionId: string; readonly title: string }
+
 export interface Interface {
   readonly initialize: (input: InitializeRequest) => Effect.Effect<InitializeResponse>
   readonly authenticate: (input: AuthenticateRequest) => Effect.Effect<AuthenticateResponse, ACPError.Failure>
@@ -80,6 +83,7 @@ export interface Interface {
   readonly setSessionMode: (input: SetSessionModeRequest) => Effect.Effect<SetSessionModeResponse, ACPError.Failure>
   readonly prompt: (input: PromptRequest, signal: AbortSignal) => Effect.Effect<PromptResponse, ACPError.Failure>
   readonly revertSession: (input: RevertRequest) => Effect.Effect<RevertResponse, ACPError.Failure>
+  readonly renameSession: (input: RenameRequest) => Effect.Effect<{}, ACPError.Failure>
   readonly listProviders: () => Effect.Effect<ReadonlyArray<ACPProviders.ProviderSummary>, ACPError.Failure>
   readonly connectProvider: (
     input: ACPProviders.ConnectRequest,
@@ -179,7 +183,7 @@ export function make(input: {
           sessionCapabilities: { additionalDirectories: {}, close: {}, delete: {}, fork: {}, list: {}, resume: {} },
           _meta: {
             [ACPCapabilities.ChildSessionUpdates]: true,
-            _aerless: { sessionRevert: true, forkDirectory: true, providers: true },
+            _aerless: { sessionRevert: true, sessionRename: true, forkDirectory: true, providers: true },
           },
         },
         authMethods: [authMethod],
@@ -294,6 +298,16 @@ export function make(input: {
     listProviders: () => providers.list(),
     connectProvider: (params) => providers.connect(params),
     disconnectProvider: (params) => providers.disconnect(params),
+    renameSession: Effect.fnUntraced(function* (params) {
+      const attached = yield* input.sessions.require(params.sessionId)
+      const title = params.title.trim()
+      if (title === "" || title.length > 200)
+        return yield* new ACPError.InvalidRequestError({ message: "title must be 1 to 200 characters", field: "title" })
+      yield* input.client.session
+        .update({ sessionID: attached.id, title })
+        .pipe(Effect.catch(ACPClient.classify))
+      return {}
+    }),
     revertSession: Effect.fnUntraced(function* (params) {
       const attached = yield* input.sessions.require(params.sessionId)
       const users: Array<{ readonly id: SessionMessage.ID; readonly text: string }> = []
