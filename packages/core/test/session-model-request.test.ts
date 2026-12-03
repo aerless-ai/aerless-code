@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Message, ToolMessage, ToolResultPart, Media } from "@opencode/ai/effect"
-import { boundImages, unsupportedParts } from "@opencode/core/session/model-request"
+import { aerlessTitleHeader, boundImages, unsupportedParts } from "@opencode/core/session/model-request"
 
 const capabilities = (input: string[]) => ({ tools: true, input, output: ["text"] })
 
@@ -253,5 +253,30 @@ describe("SessionModelRequest.boundImages", () => {
         value: [{ type: "text" }, { type: "file", name: "second.png" }],
       },
     })
+  })
+})
+
+describe("SessionModelRequest.aerlessTitleHeader", () => {
+  const header = "x-aerless-session-title"
+  test("sends the URI-encoded title to the aerless provider, non-ASCII included", () => {
+    expect(aerlessTitleHeader({ title: "Fix Übung 日本" }, "aerless", "primary")).toEqual({
+      [header]: encodeURIComponent("Fix Übung 日本"),
+    })
+  })
+  test("cuts a long title to 80 code points without splitting a surrogate pair", () => {
+    const value = aerlessTitleHeader({ title: "😀".repeat(100) }, "aerless", "primary")[header]!
+    expect(decodeURIComponent(value)).toBe("😀".repeat(80))
+    expect(value).toMatch(/^[\x20-\x7e]+$/)
+  })
+  test("sends nothing for a placeholder or empty title", () => {
+    for (const title of [undefined, "", "  ", "New session - 2026-12-03T10:00:00.000Z", "Child session - 2026-12-03T10:00:00.000Z"])
+      expect(aerlessTitleHeader({ title }, "aerless", "primary")).toEqual({})
+  })
+  test("sends nothing to another provider", () => {
+    expect(aerlessTitleHeader({ title: "Secret plan" }, "openai", "primary")).toEqual({})
+  })
+  test("sends nothing for the title request or a child session", () => {
+    expect(aerlessTitleHeader({ title: "Old name" }, "aerless", "title")).toEqual({})
+    expect(aerlessTitleHeader({ title: "Helper", parentID: "ses_parent" as never }, "aerless", "primary")).toEqual({})
   })
 })
