@@ -134,6 +134,13 @@ export const connect = Effect.fnUntraced(function* (client: OpenCodeClient, stre
     ),
   )
   app.onRequest(
+    "_aerless/session/rename",
+    parseRename,
+    handle<ACPService.RenameRequest, {}>((service, ctx) => service.renameSession(ctx.params))(
+      spanName("_aerless/session/rename"),
+    ),
+  )
+  app.onRequest(
     "_aerless/providers/list",
     (params: unknown) => params,
     handle<unknown, ReadonlyArray<ACPProviders.ProviderSummary>>((service) => service.listProviders())(
@@ -190,6 +197,17 @@ const Revert = Schema.Struct({
 
 function parseRevert(params: unknown) {
   return Schema.decodeUnknownResult(Revert)(params).pipe(
+    Result.getOrThrowWith((error) => RequestError.invalidParams({ details: error.message })),
+  )
+}
+
+const Rename = Schema.Struct({
+  sessionId: Schema.String,
+  title: Schema.String,
+})
+
+function parseRename(params: unknown) {
+  return Schema.decodeUnknownResult(Rename)(params).pipe(
     Result.getOrThrowWith((error) => RequestError.invalidParams({ details: error.message })),
   )
 }
