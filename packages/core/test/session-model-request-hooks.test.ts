@@ -77,6 +77,21 @@ describe("SessionModelRequest HTTP hooks", () => {
       }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
   )
 
+  it.effect("sends the session title header only on aerless requests, and not on the title request", () =>
+    Effect.gen(function* () {
+      const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
+      const titled = Session.Info.make({ ...session, title: "Fix login" })
+      const aerless = { ...model, ref: { ...model.ref, providerID: "aerless" } } as typeof model
+      const input = { agent: Agent.ID.make("build"), system: [], messages: [] }
+      const sent = (yield* requests.primary({ ...input, session: titled, model: aerless })).request.headers ?? {}
+      expect(sent["x-aerless-session-title"]).toBe("Fix%20login")
+      const other = (yield* requests.primary({ ...input, session: titled, model })).request.headers ?? {}
+      expect(other["x-aerless-session-title"]).toBeUndefined()
+      const naming = (yield* requests.title({ ...input, session: titled, model: aerless })).request.headers ?? {}
+      expect(naming["x-aerless-session-title"]).toBeUndefined()
+    }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
+  )
+
   it.effect("tags every Session request kind on http.request and http.response", () =>
     Effect.gen(function* () {
       const hooks = yield* PluginHooks.Service
