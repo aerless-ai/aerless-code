@@ -34,8 +34,16 @@ it.effect("adds the same memory paragraph, byte for byte, to every session", () 
     const two = context("ses_memory_two")
     yield* hooks.trigger("session", "context", one)
     yield* hooks.trigger("session", "context", two)
-    expect(one.system.map((part) => part.text)).toEqual(["Agent prompt", ProjectMemoryPlugin.policy, "Initial context"])
+    expect(one.system.slice(0, 3).map((part) => part.text)).toEqual([
+      "Agent prompt",
+      ProjectMemoryPlugin.policy,
+      "Initial context",
+    ])
     expect(two.system[1]!.text).toBe(one.system[1]!.text)
+    // Only the last part names the chat, so everything before it stays a shared, cacheable prefix.
+    expect(one.system).toHaveLength(4)
+    expect(one.system[3]!.text).toContain("/.aerless/sessions/ses_memory_one/notes.md")
+    expect(two.system[3]!.text).toContain("/.aerless/sessions/ses_memory_two/transcript.md")
     expect(ProjectMemoryPlugin.policy).toContain(".aerless/memory.md")
     expect(ProjectMemoryPlugin.policy).not.toMatch(/ses_|20\d\d-\d\d-\d\d/)
   }),

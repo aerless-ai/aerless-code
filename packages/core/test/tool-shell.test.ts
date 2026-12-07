@@ -1944,8 +1944,9 @@ describe("ShellTool", () => {
       return truncatedText(tmp.path, lines.join("\n") + "\n", "call-many-lines").pipe(
         Effect.andThen((text) =>
           Effect.sync(() => {
-            expect(text).toStartWith("line 501\n")
-            expect(text).toContain("line 2500\n\n[showing lines 501-2500 of 2500; full output saved to ")
+            expect(text).toStartWith("line 1\nline 2\n")
+            expect(text).toContain("line 40\n\n[... 500 lines omitted ...]\n\nline 541\n")
+            expect(text).toContain("line 2500\n\n[showing lines 1-40 and 541-2500 of 2500; full output saved to ")
           }),
         ),
       )
@@ -2153,7 +2154,7 @@ describe("ShellTool", () => {
           expect((yield* Fiber.join(admitted)).valueOrUndefined?.data.item.payload).toMatchObject({
             text: expect.stringMatching(
               new RegExp(
-                `\\nCommand timed out after 0\\.05 seconds\\. If it needs longer and isn't waiting for input, rerun with a larger timeout\\.\\nExit code: ${timedOutExit}\\n</background-result>$`,
+                `\\nCommand timed out after 0\\.05 seconds\\. If it needs longer and isn't waiting for input, rerun with a larger timeout\\.\\nExit code: ${timedOutExit}\\n\\nOutput file: [^\\n]+\\.out\\n</background-result>$`,
               ),
             ),
             description: idleCommand,
@@ -2188,7 +2189,11 @@ describe("ShellTool", () => {
           const shellID = settled.metadata?.shellID
           expect(typeof shellID).toBe("string")
           expect((yield* Fiber.join(admitted)).valueOrUndefined?.data.item.payload).toMatchObject({
-            text: `<background-result kind="shell" id="${shellID}" state="completed" command="${bodyExitCommand}">\nbody\n\nExit code: 7\n</background-result>`,
+            text: expect.stringMatching(
+              new RegExp(
+                `^<background-result kind="shell" id="${shellID}" state="completed" command="[^"]*">\\nbody\\n\\nExit code: 7\\n\\nOutput file: [^\\n]+\\.out\\n</background-result>$`,
+              ),
+            ),
             description: bodyExitCommand,
             metadata: {
               source: "shell",
@@ -2234,7 +2239,7 @@ describe("ShellTool", () => {
             {
               id: settled.metadata?.shellID,
               status: "completed",
-              output: "(no output)\n\nExit code: 7",
+              output: expect.stringMatching(/^\(no output\)\n\nExit code: 7\n\nOutput file: .+\.out$/),
             },
           ])
         }),

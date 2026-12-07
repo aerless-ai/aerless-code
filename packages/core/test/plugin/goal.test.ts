@@ -299,7 +299,7 @@ describe("goal plugin", () => {
       const llm = yield* TestLLM.Test
       const summarize = (request: LLMRequest) => JSON.stringify(request.messages.at(-1)).includes("summar")
       yield* serve((request) =>
-        summarize(request) ? TestLLM.text("## Objective\n- Make CI green", "summary") : TestLLM.text("On it.", "work"),
+        summarize(request) ? TestLLM.text("## Goal\n- Make CI green", "summary") : TestLLM.text("On it.", "work"),
       )
       yield* sessions.prompt({ sessionID: session.id, text: "Look at the failing CI job" })
       yield* sessions.wait(session.id)
@@ -339,7 +339,7 @@ describe("goal plugin", () => {
       const summarize = (request: LLMRequest) => JSON.stringify(request.messages.at(-1)).includes("summar")
       const calls = { remaining: 0 }
       yield* serve((request) => {
-        if (summarize(request)) return TestLLM.text("## Objective\n- Make CI green", "summary")
+        if (summarize(request)) return TestLLM.text("## Goal\n- Make CI green", "summary")
         if (isReview(request)) return TestLLM.text('{"verdict":"paused","reason":"Stop here."}', "review")
         if (calls.remaining === 0) return TestLLM.text("On it.", "work")
         calls.remaining--
@@ -386,7 +386,7 @@ describe("goal plugin", () => {
       const reviews = { count: 0 }
       yield* serve((request) => {
         if (JSON.stringify(request.messages.at(-1)).includes("summar"))
-          return TestLLM.text("## Objective\n- Make CI green", "summary")
+          return TestLLM.text("## Goal\n- Make CI green", "summary")
         if (!isReview(request)) return TestLLM.text("Working on it", "work")
         reviews.count++
         return reviews.count === 1 ? overflow() : TestLLM.text('{"verdict":"done","reason":"CI is green."}', "review")
@@ -411,7 +411,7 @@ describe("goal plugin", () => {
       const sessions = yield* Session.Service
       yield* serve((request) => {
         if (JSON.stringify(request.messages.at(-1)).includes("summar"))
-          return TestLLM.text("## Objective\n- Make CI green", "summary")
+          return TestLLM.text("## Goal\n- Make CI green", "summary")
         return isReview(request) ? overflow() : TestLLM.text("Working on it", "work")
       })
 

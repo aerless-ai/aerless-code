@@ -129,14 +129,14 @@ describe("ReadTool text serialization", () => {
       content: "alpha\n\nomega\n",
       page: { offset: 1, limit: 2 },
       output: { type: "text", content: "alpha\n", offset: 1, lineCount: 2, next: 3 },
-      model: "Read file lines.txt, lines 1-2\n1: alpha\n2: \n[Output truncated. Continue reading with offset: 3]",
+      model: "Read file lines.txt, lines 1-2\n1: alpha\n2: \n[Partial view. Continue reading with offset: 3]",
     },
     {
       name: "preserves multiple selected trailing blank lines at a noninitial offset",
       content: "before\nalpha\n\n\nomega\n",
       page: { offset: 2, limit: 3 },
       output: { type: "text", content: "alpha\n\n", offset: 2, lineCount: 3, next: 5 },
-      model: "Read file lines.txt, lines 2-4\n2: alpha\n3: \n4: \n[Output truncated. Continue reading with offset: 5]",
+      model: "Read file lines.txt, lines 2-4\n2: alpha\n3: \n4: \n[Partial view. Continue reading with offset: 5]",
     },
     {
       name: "preserves a selected trailing blank line at EOF",
@@ -157,7 +157,7 @@ describe("ReadTool text serialization", () => {
       content: "alpha\n\nomega\n",
       page: { limit: 1 },
       output: { type: "text", content: "alpha", offset: 1, lineCount: 1, next: 2 },
-      model: "Read file lines.txt, lines 1-1\n1: alpha\n[Output truncated. Continue reading with offset: 2]",
+      model: "Read file lines.txt, lines 1-1\n1: alpha\n[Partial view. Continue reading with offset: 2]",
     },
     {
       name: "strips only the terminal file newline in a whole-file read",
@@ -213,7 +213,7 @@ describe("ReadTool text serialization", () => {
       content: "alpha\n\nomega\n",
       page: { offset: 2, limit: 1 },
       output: { type: "text", content: "", offset: 2, lineCount: 1, next: 3 },
-      model: "Read file lines.txt, lines 2-2\n2: \n[Output truncated. Continue reading with offset: 3]",
+      model: "Read file lines.txt, lines 2-2\n2: \n[Partial view. Continue reading with offset: 3]",
     },
     {
       name: "counts the last blank line when an offset is past EOF",
@@ -259,7 +259,7 @@ describe("ReadToolFileSystem", () => {
       expect(page).toEqual({ type: "text", content: "x\n".repeat(1_999), offset: 1, lineCount: 2_000, next: 2_001 })
       if (page.type !== "text") return
       expect(ReadTool.toModelContent("dense.txt", undefined, page)).toEndWith(
-        "2000: \n[Output truncated. Continue reading with offset: 2001]",
+        "2000: \n[Partial view. Continue reading with offset: 2001]",
       )
       expect(yield* read({ offset: page.next })).toEqual({ type: "text", content: "last", offset: 2_001, lineCount: 1 })
     }),
@@ -513,7 +513,7 @@ describe("ReadToolFileSystem", () => {
         "Read file limited.txt, lines 2-3",
         "2: two",
         "3: three",
-        "[Output truncated. Continue reading with offset: 4]",
+        "[Partial view. Continue reading with offset: 4]",
       ])
       expect(yield* read("crlf.txt", "one\r\ntwo\r\nthree\r\n", { offset: -2 })).toEqual([
         "Read file crlf.txt, lines 2-3",
@@ -547,7 +547,7 @@ describe("ReadToolFileSystem", () => {
       expect(yield* read("window.txt", lines.join("\n") + "\n", { offset: -50, limit: 10 })).toEqual([
         "Read file window.txt, lines 2951-2960",
         ...expected(2_951, 2_960),
-        "[Output truncated. Continue reading with offset: 2961]",
+        "[Partial view. Continue reading with offset: 2961]",
       ])
       expect(yield* read("crlf.txt", lines.join("\r\n"), { offset: -3 })).toEqual([
         "Read file crlf.txt, lines 2998-3000",
@@ -558,14 +558,14 @@ describe("ReadToolFileSystem", () => {
       expect([whole[0], whole.at(-2), whole.at(-1)]).toEqual([
         "Read file whole.txt, lines 1-506",
         `506: ${lines[505]}`,
-        "[Output truncated. Continue reading with offset: 507]",
+        "[Partial view. Continue reading with offset: 507]",
       ])
       // Each clamped line is 2041 bytes, so 25 of them fit in the 50 KB cap.
       const wide = Array.from({ length: 200 }, (_, index) => `${index + 1}`.padEnd(3_000, "w"))
       const clipped = yield* read("wide.txt", wide.join("\n") + "\n", { offset: -100 })
       expect([clipped[0], clipped.at(-1)]).toEqual([
         "Read file wide.txt, lines 101-125",
-        "[Output truncated. Continue reading with offset: 126]",
+        "[Partial view. Continue reading with offset: 126]",
       ])
       const short = lines.slice(0, 10)
       const huge = yield* read("huge.txt", `${short.join("\n")}\n${"z".repeat(300 * 1024)}`, { offset: -20 })
@@ -605,13 +605,13 @@ describe("ReadToolFileSystem", () => {
       expect(yield* read("deep.txt", content, { offset: 45_000, limit: 2 })).toEqual([
         "Read file deep.txt, lines 45000-45001",
         ...expected(45_000, 45_001),
-        "[Output truncated. Continue reading with offset: 45002]",
+        "[Partial view. Continue reading with offset: 45002]",
       ])
       // Far from the end, a negative offset still reads from the line it counts back to.
       expect(yield* read("far.txt", content, { offset: -10_000, limit: 3 })).toEqual([
         "Read file far.txt, lines 50001-50003",
         ...expected(50_001, 50_003),
-        "[Output truncated. Continue reading with offset: 50004]",
+        "[Partial view. Continue reading with offset: 50004]",
       ])
 
       // A null byte in an earlier scanned chunk still marks the file as binary.

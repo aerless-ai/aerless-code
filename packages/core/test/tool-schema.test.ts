@@ -474,7 +474,7 @@ test("raw JSON schemas validate and decode tool input", async () => {
   expect(await Effect.runPromise(Effect.flip(execute(tool, {}, context)))).toEqual(
     new Tool.Error({
       message:
-        'Invalid arguments for tool "raw":\n- value: Missing key\n\nArguments provided:\n{}\n\nUpdate the arguments and call the tool again.',
+        'Invalid arguments for tool "raw":\n- value: Missing key\n\nA correct call looks like: {"value":"..."}\n\nArguments provided:\n{}\n\nUpdate the arguments and call the tool again.',
     }),
   )
   expect(await Effect.runPromise(Effect.flip(execute(tool, { value: "ok", nested: { count: 0 } }, context)))).toEqual(

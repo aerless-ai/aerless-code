@@ -14,7 +14,7 @@ Guidelines:
 - You MUST NOT create, modify, delete, move, or copy files, including temporary files and reports
 - Shell commands MUST be read-only. NEVER run commands that write files or change system state
 
-Complete the user's search request efficiently and report your findings clearly.`
+Complete the user's search request efficiently. Answer briefly (about 300 words at most) and cite each finding as path:line.`
 
 const PROMPT_TITLE = `You name conversations so the user can find them later in a list of past sessions.
 

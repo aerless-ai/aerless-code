@@ -70,6 +70,31 @@ describe("tool input repair plugin", () => {
     }),
   )
 
+  it.effect("moves field names from other harnesses to the declared field", () =>
+    Effect.gen(function* () {
+      const schema = {
+        ...object({ path: { type: "string" }, oldString: { type: "string" }, background: { type: "boolean" } }, [
+          "path",
+          "oldString",
+        ]),
+        additionalProperties: false,
+      }
+      expect(
+        (yield* run({ file_path: "a.ts", old_string: "x", run_in_background: "true" }, schema)).input,
+      ).toEqual({ path: "a.ts", oldString: "x", background: true })
+      // Declared fields win, and two names for one field are left for validation to report.
+      expect((yield* run({ path: "a.ts", file_path: "b.ts", oldString: "x" }, object({ path: { type: "string" }, oldString: { type: "string" } }))).input).toEqual({
+        path: "a.ts",
+        file_path: "b.ts",
+        oldString: "x",
+      })
+      expect((yield* run({ file_path: "a", filePath: "b" }, object({ path: { type: "string" } }))).input).toEqual({
+        file_path: "a",
+        filePath: "b",
+      })
+    }),
+  )
+
   it.effect("parses root objects and repairs nested stringified containers", () =>
     Effect.gen(function* () {
       const schema = object({

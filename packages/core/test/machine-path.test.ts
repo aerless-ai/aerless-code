@@ -1,7 +1,8 @@
 import os from "os"
 import fs from "fs/promises"
 import path from "path"
-import { describe, expect, test } from "bun:test"
+import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import { ReadTracker } from "@opencode/core/tool/read-tracker"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
@@ -260,6 +261,8 @@ on.live("reads, writes and runs commands on a paired machine without requesting 
 )
 
 describe("MachinePath", () => {
+  beforeAll(() => ReadTracker.setEnabled(false))
+  afterAll(() => ReadTracker.setEnabled(true))
   const machinePaths: ReadonlyArray<readonly [string, { machine: string; path: string } | undefined]> = [
     ["gpu:/work/train.py", { machine: "gpu", path: "/work/train.py" }],
     ["gpu:/work/../a", { machine: "gpu", path: "/work/../a" }],
@@ -1120,6 +1123,10 @@ on.effect("locks a machine file apart from a local file with the same path, and 
       const access = yield* FileAccess.Service
       const fileMutation = yield* FileMutation.Service
       const lock = yield* access.locate("gpu:/work/a")
+      // The edit tool only changes a file the session has read.
+      expect(yield* executeTool(yield* Tool.Service, call("read", { path: "gpu:/work/a" }))).toMatchObject({
+        status: "completed",
+      })
 
       expect(FileAccess.key(lock)).toBe(FileAccess.key(yield* access.resolve({ path: "gpu:/work/a" })))
       expect(FileAccess.key(lock)).not.toBe(FileAccess.key(yield* access.locate("/work/a")))

@@ -176,6 +176,43 @@ it.effect("runs a call to another harness's tool name as the matching tool and s
   }),
 )
 
+it.effect("runs a mistyped tool name as the one tool it is close to", () =>
+  Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    const registry = yield* Tool.Service
+    const executed: unknown[] = []
+    yield* plugins.activate([
+      { ...ToolInputRepairPlugin.Plugin, revision: "1" },
+      {
+        id: "grep-tool",
+        revision: "1",
+        effect: (ctx) =>
+          ctx.tool.transform((draft) =>
+            draft.add({
+              name: "grep",
+              options: { codemode: false },
+              description: "Grep",
+              input: Schema.Struct({ pattern: Schema.String }),
+              execute: (input) => Effect.sync(() => executed.push(input)).pipe(Effect.as({ content: "done" })),
+            }),
+          ),
+      },
+    ])
+    const snapshot = yield* registry.snapshot()
+    for (const name of ["Grep", "gerp"]) {
+      const result = yield* snapshot.execute({
+        ...identity,
+        call: { type: "tool-call", id: `call-${name}`, name, input: { pattern: "x" } },
+      })
+      expect(result.content).toEqual([
+        { type: "text", text: `<tool-repair>\nThere is no "${name}" tool, so this ran as "grep". Call "grep" next time.\n</tool-repair>` },
+        { type: "text", text: "done" },
+      ])
+    }
+    expect(executed).toHaveLength(2)
+  }),
+)
+
 it.effect("runs a top-level call to a Code Mode tool and says to call it inside execute", () =>
   Effect.gen(function* () {
     const plugins = yield* Plugin.Service

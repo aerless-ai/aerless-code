@@ -16,6 +16,7 @@ import { toolFailure } from "../runtime.js"
 import { FileMutation } from "../../file-mutation.js"
 import { FileWrite } from "../../file-write.js"
 import { Permission } from "../../permission.js"
+import { ReadTracker } from "../read-tracker.js"
 import { fileDiff } from "./file-diff.js"
 
 export const name = "edit"
@@ -227,8 +228,12 @@ const missHint = (source: string, oldString: string, newString: string) => {
   })
   const from = matched[0]
   const to = Math.min(matched.at(-1)! + 1, from + hintLines)
+  // Every line of oldString is there, so only spacing or indentation differs.
+  const spacing = matched.length === search.filter((line) => key(line) !== "").length && to - from === search.length
   return [
-    "The closest lines in the file:",
+    spacing
+      ? "oldString differs from these lines only in whitespace or indentation. Copy them exactly, without the line-number prefix:"
+      : "The closest lines in the file:",
     ...lines
       .slice(from, to)
       .map(
@@ -311,6 +316,8 @@ export const Plugin = {
                     : Effect.fail(new ToolFailure({ message: `Unable to edit ${input.path}`, error })),
                 ),
               )
+              const unread = yield* ReadTracker.check(context.sessionID, target, input.path, "edit")
+              if (unread) return yield* new ToolFailure({ message: unread })
               const source = original.text
               // Strings that differ only in \r ask to change line endings themselves, so they apply to the exact
               // bytes. Every other edit matches the LF view Read shows the model and keeps the file's endings.
@@ -345,7 +352,7 @@ export const Plugin = {
               }
               if (replacements > 1 && input.replaceAll !== true) {
                 return yield* new ToolFailure({
-                  message: `Found ${replacements} matches for oldString, but expected exactly one. Add more surrounding context to make oldString unique, or set replaceAll to true to replace every occurrence.`,
+                  message: `oldString matches ${replacements} places in ${input.path}, but must match exactly one. Add surrounding lines so it matches once, or set replaceAll to true to change all ${replacements}.`,
                 })
               }
               if (replaced === source) {
@@ -356,6 +363,7 @@ export const Plugin = {
                 })
               }
               const result = yield* fileWrite.commit(target, replaced)
+              yield* ReadTracker.record(context.sessionID, target)
               const formatted =
                 result.formatted ?? (yield* FileMutation.readText(target.environment.files, target.absolute)).text
               return {

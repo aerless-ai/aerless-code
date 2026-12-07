@@ -16,6 +16,7 @@ import { AbsolutePath } from "../../schema.js"
 import { Skill } from "../../skill.js"
 import { SkillDiscovery } from "../../skill/discovery.js"
 import { ReadToolFileSystem } from "../read-filesystem.js"
+import { ReadTracker } from "../read-tracker.js"
 import { Environment } from "../../environment/index.js"
 
 export const name = "read"
@@ -138,6 +139,7 @@ export const Plugin = {
                     }),
                 ),
               )
+              if (result.content.type === "text") yield* ReadTracker.record(context.sessionID, result.target)
               // After a successful read, discover nearby AGENTS.md (or CLAUDE.md) walking up to the Location
               // root exclusive and inject them as durable synthetic instructions. For a
               // directory listing the walk starts at the directory itself (so its own AGENTS.md
@@ -371,7 +373,7 @@ export const toModelContent = (
         : `Read directory ${path}, entries ${start}-${start + output.entries.length - 1}`,
       ...output.entries,
     ]
-    if (output.next !== undefined) content.push(`[Output truncated. Continue reading with offset: ${output.next}]`)
+    if (output.next !== undefined) content.push(`[Partial view. Continue reading with offset: ${output.next}]`)
     return content.join("\n")
   }
 
@@ -387,6 +389,6 @@ export const toModelContent = (
       (pastEnd ? ` (offset ${offset} is past the end; the file has ${total} ${total === 1 ? "line" : "lines"})` : ""),
   ]
   lines.forEach((line, index) => content.push(`${start + index}: ${line}`))
-  if (output.next !== undefined) content.push(`[Output truncated. Continue reading with offset: ${output.next}]`)
+  if (output.next !== undefined) content.push(`[Partial view. Continue reading with offset: ${output.next}]`)
   return content.join("\n")
 }

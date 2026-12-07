@@ -1041,7 +1041,7 @@ describe("ReadTool", () => {
       expect(result.content).toEqual([
         {
           type: "text",
-          text: `Read directory src, entries 2-3\n${components}\nindex.ts\n[Output truncated. Continue reading with offset: 4]`,
+          text: `Read directory src, entries 2-3\n${components}\nindex.ts\n[Partial view. Continue reading with offset: 4]`,
         },
       ])
       expect(assertions).toMatchObject([{ sessionID, action: "read", resources: ["src"], save: ["*"] }])
@@ -1071,7 +1071,7 @@ describe("ReadTool", () => {
       expect(result.content).toEqual([
         {
           type: "text",
-          text: "Read directory src, entries 1-1\nindex.ts\n[Output truncated. Continue reading with offset: 2]",
+          text: "Read directory src, entries 1-1\nindex.ts\n[Partial view. Continue reading with offset: 2]",
         },
       ])
       expect(readPaths()).toEqual([AbsolutePath.make(path.join(process.cwd(), "src"))])
@@ -1118,7 +1118,7 @@ describe("ReadTool", () => {
       expect(result.content).toEqual([
         {
           type: "text",
-          text: "Read file large.txt, lines 2-2\n2: hello\n[Output truncated. Continue reading with offset: 3]",
+          text: "Read file large.txt, lines 2-2\n2: hello\n[Partial view. Continue reading with offset: 3]",
         },
       ])
       expect(readPaths()).toEqual([AbsolutePath.make(path.join(process.cwd(), "large.txt"))])
@@ -1143,7 +1143,7 @@ describe("ReadTool", () => {
       expect(result.content).toEqual([
         {
           type: "text",
-          text: "Read file log.txt, lines 9-10\n9: nine\n10: ten\n[Output truncated. Continue reading with offset: 11]",
+          text: "Read file log.txt, lines 9-10\n9: nine\n10: ten\n[Partial view. Continue reading with offset: 11]",
         },
       ])
       expect(readPaths()).toEqual([AbsolutePath.make(path.join(process.cwd(), "log.txt"))])

@@ -1,6 +1,6 @@
 import fs from "fs/promises"
 import path from "path"
-import { describe, expect } from "bun:test"
+import { afterAll, beforeAll, describe, expect } from "bun:test"
 import { Effect, Layer } from "effect"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -16,6 +16,7 @@ import { Permission } from "@opencode/core/permission"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { Tool } from "@opencode/core/tool"
+import { ReadTracker } from "@opencode/core/tool/read-tracker"
 import { EditTool } from "@opencode/core/tool/plugin/edit"
 import { transformEnvironmentFiles } from "./fixture/environment"
 import { location } from "./fixture/location"
@@ -129,6 +130,10 @@ const call = (input: typeof EditTool.Input.Type, id = "call-edit") => ({
 const it = testEffect(Layer.succeed(Flag.Overrides, undefined))
 
 describe("EditTool", () => {
+  // The read-before-change guard has its own test; these cover the rest.
+  beforeAll(() => ReadTracker.setEnabled(false))
+  afterAll(() => ReadTracker.setEnabled(true))
+
   it.live("registers and replaces relative exact text through FileMutation once", () =>
     withTempDir((tmp) => {
       const edit = makeEditFixture()
@@ -425,7 +430,35 @@ describe("EditTool", () => {
                 error: {
                   type: "tool.execution",
                   message:
-                    "Found 2 matches for oldString, but expected exactly one. Add more surrounding context to make oldString unique, or set replaceAll to true to replace every occurrence.",
+                    "oldString matches 2 places in matches.txt, but must match exactly one. Add surrounding lines so it matches once, or set replaceAll to true to change all 2.",
+                },
+              })
+              expect(edit.writes).toEqual([])
+            }),
+          ),
+        ),
+      )
+    }),
+  )
+
+
+  it.live("asks to read a file before editing it", () =>
+    withTempDir((tmp) => {
+      const edit = makeEditFixture()
+      return Effect.promise(() => fs.writeFile(path.join(tmp.path, "unread.txt"), "before\n")).pipe(
+        Effect.andThen(
+          withTool(tmp.path, edit, (registry) =>
+            Effect.gen(function* () {
+              ReadTracker.setEnabled(true)
+              const settled = yield* executeTool(
+                registry,
+                call({ path: "unread.txt", oldString: "before", newString: "after" }),
+              ).pipe(Effect.ensuring(Effect.sync(() => ReadTracker.setEnabled(false))))
+              expect(settled).toEqual({
+                status: "error",
+                error: {
+                  type: "tool.execution",
+                  message: "You have not read unread.txt in this session. Call read on it first, then edit it.",
                 },
               })
               expect(edit.writes).toEqual([])
@@ -456,6 +489,13 @@ describe("EditTool", () => {
               error: {
                 type: "tool.execution",
                 message: `${missed}\n\nThe closest lines in the file:\n3: export function run() {\n4:   const value = a()\n5:   return value + 1\n6: }`,
+              },
+            })
+            expect(yield* miss("export function run() {\n\tconst value = a()\n\treturn value + 1\n}", "x")).toEqual({
+              status: "error",
+              error: {
+                type: "tool.execution",
+                message: `${missed}\n\noldString differs from these lines only in whitespace or indentation. Copy them exactly, without the line-number prefix:\n3: export function run() {\n4:   const value = a()\n5:   return value + 1\n6: }`,
               },
             })
             expect(yield* miss("  return value + 2", "  return value + 1")).toEqual({

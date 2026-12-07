@@ -55,7 +55,7 @@ export const toModelContent = (matches: EncodedOutput, truncated = false) => {
   if (truncated)
     lines.push(
       "",
-      `(Results are truncated: showing first ${matches.length} results. Consider using a more specific path or pattern.)`,
+      `(Results are truncated: showing the first ${matches.length} matching lines; more exist. Narrow the search with path or include, or raise limit.)`,
     )
   return lines.join("\n")
 }
@@ -141,7 +141,9 @@ export const Plugin = {
                 if (error instanceof Ripgrep.InvalidGlobError)
                   return new ToolFailure({ message: `Invalid glob in include ${error.message}` })
                 if (error instanceof Ripgrep.InvalidPatternError)
-                  return new ToolFailure({ message: `Invalid regex pattern: ${error.message}` })
+                  return new ToolFailure({
+                    message: `Invalid regex pattern: ${error.message}\nEscape special characters such as ( [ { . * + ? with a backslash, or set literal to true to search for the exact text.`,
+                  })
                 return new ToolFailure({ message: `Unable to grep for ${input.pattern}`, error })
               }),
             ),

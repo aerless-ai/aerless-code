@@ -1431,7 +1431,7 @@ describe("SessionRunnerLLM", () => {
     )
     yield* s.llm.push(
       TestLLM.text("First answer", "text-first"),
-      TestLLM.text("## Objective\n- summary", "hook-summary"),
+      TestLLM.text("## Goal\n- summary", "hook-summary"),
       TestLLM.text("Second answer", "text-second"),
     )
 
@@ -1449,7 +1449,7 @@ describe("SessionRunnerLLM", () => {
     const hooks = yield* PluginHooks.Service
     const idles: Session.ID[] = []
     yield* hooks.register("session", "experimental.idle", (event) => Effect.sync(() => idles.push(event.sessionID)))
-    yield* s.llm.push(TestLLM.text("## Objective\n- summary", "idle-summary"))
+    yield* s.llm.push(TestLLM.text("## Goal\n- summary", "idle-summary"))
 
     yield* s.session.compact({ sessionID })
     yield* s.resume
@@ -1785,7 +1785,7 @@ describe("SessionRunnerLLM", () => {
     yield* s.admit("Echo before moving")
     yield* s.llm.push(
       TestLLM.toolCall("call-entry", "echo", { text: "moving" }),
-      TestLLM.text("## Objective\n- Entry summary", "entry-summary"),
+      TestLLM.text("## Goal\n- Entry summary", "entry-summary"),
       TestLLM.text("Continued", "entry-continuation"),
     )
     const stream = yield* s.llm.gate()
@@ -1820,7 +1820,7 @@ describe("SessionRunnerLLM", () => {
     yield* runner.drain({ sessionID, force: false, continuation: moved.continuation })
 
     expect(s.requests).toHaveLength(3)
-    expect(userTexts(s.requests[2])[0]).toContain("<summary>\n## Objective\n- Entry summary\n</summary>")
+    expect(userTexts(s.requests[2])[0]).toContain("<summary>\n## Goal\n- Entry summary\n</summary>")
     expect(yield* s.inbox).toEqual([])
   })
 
@@ -2533,7 +2533,7 @@ describe("SessionRunnerLLM", () => {
     )
 
     // Compaction restates the current catalog as the new baseline and has no update to send.
-    yield* s.llm.push(TestLLM.text("## Objective\n- summary", "catalog-summary"))
+    yield* s.llm.push(TestLLM.text("## Goal\n- summary", "catalog-summary"))
     yield* s.session.compact({ sessionID })
     yield* s.resume
     const latest = yield* s.runPrompt("Fifth")
@@ -2552,7 +2552,7 @@ describe("SessionRunnerLLM", () => {
   scenario("moves the epoch at compaction and narrates later changes", function* (s) {
     yield* s.runPrompt("First")
     s.systemBaseline = "Changed before compaction"
-    yield* s.llm.push(TestLLM.text("## Objective\n- summary", "epoch-summary"))
+    yield* s.llm.push(TestLLM.text("## Goal\n- summary", "epoch-summary"))
     yield* s.session.compact({ sessionID })
     yield* s.resume
     expect(systemTexts(s.requests[1])).toEqual([])
@@ -2581,7 +2581,7 @@ describe("SessionRunnerLLM", () => {
       s.currentModel = recoveryModel
       yield* s.llm.push(
         TestLLM.text("Active complete", "active"),
-        TestLLM.text("## Objective\n- Active work checkpoint", "summary"),
+        TestLLM.text("## Goal\n- Active work checkpoint", "summary"),
         TestLLM.text("Steers complete", "steers"),
       )
       yield* s.admit("Active work")
@@ -2599,7 +2599,7 @@ describe("SessionRunnerLLM", () => {
       expect((yield* s.messages).some((message) => message.type === "compaction")).toBe(false)
       yield* active.finish
 
-      expect(userTexts(s.requests[1]).at(-1)).toContain("Summarize only what the user and the assistant said and did")
+      expect(userTexts(s.requests[1]).at(-1)).toContain("Do not call tools. Write a summary")
       expect(s.requests).toHaveLength(3)
       expect(userTexts(s.requests[1])).not.toContain("STEER_A")
       expect(userTexts(s.requests[1])).not.toContain("STEER_B")
@@ -2622,7 +2622,7 @@ describe("SessionRunnerLLM", () => {
   scenario("waits for active tools before prioritizing compaction over pending steers", function* (s) {
     yield* s.llm.push(
       TestLLM.toolCall("call-active", "echo", { text: "active" }),
-      TestLLM.text("## Objective\n- Tool work checkpoint", "summary"),
+      TestLLM.text("## Goal\n- Tool work checkpoint", "summary"),
       TestLLM.text("Steers complete", "steers"),
     )
     yield* s.admit("Active work")
@@ -2638,7 +2638,7 @@ describe("SessionRunnerLLM", () => {
     yield* Fiber.join(run)
 
     expect(s.requests).toHaveLength(3)
-    expect(userTexts(s.requests[1]).at(-1)).toContain("Summarize only what the user and the assistant said and did")
+    expect(userTexts(s.requests[1]).at(-1)).toContain("Do not call tools. Write a summary")
     expect(s.requests[1].messages.some((message) => message.role === "tool")).toBe(true)
     expect(userTexts(s.requests[2]).slice(-2)).toEqual(["STEER_A", "STEER_B"])
     expect(yield* s.inbox).toEqual([])
@@ -2652,7 +2652,7 @@ describe("SessionRunnerLLM", () => {
     const release = yield* Deferred.make<void>()
     s.systemLoadHook = Deferred.succeed(preparing, undefined).pipe(Effect.andThen(Deferred.await(release)))
     yield* s.llm.push(
-      TestLLM.text("## Objective\n- Earlier work checkpoint", "summary"),
+      TestLLM.text("## Goal\n- Earlier work checkpoint", "summary"),
       TestLLM.text("Steers complete", "steers"),
     )
     const run = yield* s.resume.pipe(Effect.forkChild)
@@ -2661,7 +2661,7 @@ describe("SessionRunnerLLM", () => {
     yield* Deferred.succeed(release, undefined)
     yield* Fiber.join(run)
     expect(s.requests).toHaveLength(3)
-    expect(userTexts(s.requests[1]).at(-1)).toContain("Summarize only what the user and the assistant said and did")
+    expect(userTexts(s.requests[1]).at(-1)).toContain("Do not call tools. Write a summary")
     expect(userTexts(s.requests[2]).slice(-2)).toEqual(["STEER_A", "STEER_B"])
     expect(yield* s.inbox).toEqual([])
   })
@@ -2682,7 +2682,7 @@ describe("SessionRunnerLLM", () => {
 
       expect(s.requests).toHaveLength(outcome === "cancelled" ? 2 : 3)
       if (outcome === "failed") {
-        expect(userTexts(s.requests[1]).at(-1)).toContain("Summarize only what the user and the assistant said and did")
+        expect(userTexts(s.requests[1]).at(-1)).toContain("Do not call tools. Write a summary")
         expect((yield* s.messages).find((message) => message.id === compact.id)).toMatchObject({
           status: "failed",
           error: { type: "provider.invalid-request", message: "summary unavailable" },
@@ -2703,11 +2703,11 @@ describe("SessionRunnerLLM", () => {
     yield* s.runPrompt("Earlier work")
     const first = yield* s.admit("STEER_A")
     const second = yield* s.admit("STEER_B")
-    yield* s.llm.push(TestLLM.text("## Objective\n- Interrupted checkpoint", "summary"))
+    yield* s.llm.push(TestLLM.text("## Goal\n- Interrupted checkpoint", "summary"))
     const summary = yield* s.llm.gate()
     const compact = yield* s.session.compact({ sessionID })
     yield* summary.started
-    expect(userTexts(s.requests[1]).at(-1)).toContain("Summarize only what the user and the assistant said and did")
+    expect(userTexts(s.requests[1]).at(-1)).toContain("Do not call tools. Write a summary")
     expect((yield* s.inbox).map((item) => item.id)).toEqual([first.id, second.id])
     yield* s.session.interrupt(sessionID)
     yield* s.session.wait(sessionID)
@@ -2741,13 +2741,13 @@ describe("SessionRunnerLLM", () => {
     yield* s.sessionInbox.admitCompaction({ id: SessionMessage.ID.create(), sessionID, delivery: "steer" })
     yield* s.llm.push(
       TestLLM.text("First steer complete", "first"),
-      TestLLM.text("## Objective\n- Source work checkpoint", "summary"),
+      TestLLM.text("## Goal\n- Source work checkpoint", "summary"),
       TestLLM.text("Second steer complete", "second"),
     )
     yield* s.resume
     expect(s.requests).toHaveLength(3)
     expect(userTexts(s.requests[0])).toEqual(["STEER_A"])
-    expect(userTexts(s.requests[1]).at(-1)).toContain("Summarize only what the user and the assistant said and did")
+    expect(userTexts(s.requests[1]).at(-1)).toContain("Do not call tools. Write a summary")
     expect(userTexts(s.requests[2]).at(-1)).toBe("STEER_B")
     expect(
       (yield* recordedEventTypes(sessionID)).filter(
@@ -2761,7 +2761,7 @@ describe("SessionRunnerLLM", () => {
     yield* s.llm.push(
       TestLLM.toolCall("call-active", "echo", { text: "active" }),
       TestLLM.text("Steer complete", "text-steer"),
-      [LLMEvent.textDelta({ id: "summary", text: "## Objective\n- durable summary" })],
+      [LLMEvent.textDelta({ id: "summary", text: "## Goal\n- durable summary" })],
       TestLLM.text("Queue complete", "text-queue"),
     )
     yield* s.admit("Active work")
@@ -2793,7 +2793,7 @@ describe("SessionRunnerLLM", () => {
     expect((yield* s.messages).find((message) => message.id === first.id)).toMatchObject({
       type: "compaction",
       status: "completed",
-      summary: "## Objective\n- durable summary",
+      summary: "## Goal\n- durable summary",
     })
   })
 
@@ -2856,7 +2856,7 @@ describe("SessionRunnerLLM", () => {
     yield* s.runPrompt("Earlier question")
 
     s.requests.length = 0
-    yield* s.llm.push(TestLLM.text("## Objective\n- Manual summary", "text-manual-unknown-summary"))
+    yield* s.llm.push(TestLLM.text("## Goal\n- Manual summary", "text-manual-unknown-summary"))
     const compaction = yield* s.session.compact({ sessionID, delivery: "steer" })
     yield* s.resume
 
@@ -2865,7 +2865,7 @@ describe("SessionRunnerLLM", () => {
     expect((yield* s.messages).find((message) => message.id === compaction.id)).toMatchObject({
       type: "compaction",
       status: "completed",
-      summary: "## Objective\n- Manual summary",
+      summary: "## Goal\n- Manual summary",
     })
   })
 
@@ -2873,7 +2873,7 @@ describe("SessionRunnerLLM", () => {
     s.currentModel = recoveryModel
     yield* s.llm.push(
       TestLLM.text("Active complete", "text-active-steer-compact"),
-      [LLMEvent.textDelta({ id: "summary", text: "## Objective\n- durable summary" })],
+      [LLMEvent.textDelta({ id: "summary", text: "## Goal\n- durable summary" })],
       TestLLM.text("Queue complete", "text-queue-after-compact"),
     )
     yield* s.admit("Active work")
@@ -2891,7 +2891,7 @@ describe("SessionRunnerLLM", () => {
     expect((yield* s.messages).find((message) => message.id === compaction.id)).toMatchObject({
       type: "compaction",
       status: "completed",
-      summary: "## Objective\n- durable summary",
+      summary: "## Goal\n- durable summary",
     })
   })
 
@@ -2899,7 +2899,7 @@ describe("SessionRunnerLLM", () => {
     s.currentModel = recoveryModel
     yield* s.llm.push(
       TestLLM.toolCall("call-active", "echo", { text: "active" }),
-      [LLMEvent.textDelta({ id: "summary", text: "## Objective\n- durable summary" })],
+      [LLMEvent.textDelta({ id: "summary", text: "## Goal\n- durable summary" })],
       TestLLM.text("Continued", "text-continued-after-compact"),
     )
     yield* s.admit("Active work")
@@ -2913,7 +2913,7 @@ describe("SessionRunnerLLM", () => {
     expect((yield* s.messages).find((message) => message.id === compaction.id)).toMatchObject({
       type: "compaction",
       status: "completed",
-      summary: "## Objective\n- durable summary",
+      summary: "## Goal\n- durable summary",
     })
   })
 
@@ -2982,7 +2982,7 @@ describe("SessionRunnerLLM", () => {
               reason: { normalized: "stop" },
               providerMetadata: { [s.currentModel.provider]: { responseId: "summary" } },
             },
-            LLMEvent.textDelta({ id: "prefix-summary", text: "## Objective\n- Checkpoint summary" }),
+            LLMEvent.textDelta({ id: "prefix-summary", text: "## Goal\n- Checkpoint summary" }),
           ),
         )
         yield* s.runPrompt("Review these changes")
@@ -3000,7 +3000,7 @@ describe("SessionRunnerLLM", () => {
         expect(compact.messages.slice(0, normal.messages.length)).toEqual([...normal.messages])
         expect(compact.messages.at(-1)).toMatchObject({
           role: "user",
-          content: [{ type: "text", text: SessionCompaction.buildPrompt(false) }],
+          content: [{ type: "text", text: SessionCompaction.buildPrompt(false, false, defaultModelLimit.context) }],
         })
         expect(userTexts(compact).includes("Retained recent request")).toBe(reason === "auto")
         for (const field of [
@@ -3059,9 +3059,9 @@ describe("SessionRunnerLLM", () => {
               ? TestLLM.toolCall("call-summary", "echo", { text: "must not execute" })
               : response === "reasoning"
                 ? TestLLM.stop(
-                    LLMEvent.reasoningDelta({ id: "summary-reasoning", text: "## Objective\n- Not a summary" }),
+                    LLMEvent.reasoningDelta({ id: "summary-reasoning", text: "## Goal\n- Not a summary" }),
                   )
-                : TestLLM.text("Let me search the codebase. I will fill in ## Objective later.", "invalid-summary")
+                : TestLLM.text("Let me search the codebase. I will fill in ## Goal later.", "invalid-summary")
           yield* s.llm.push(
             invalid.map((event) =>
               LLMEvent.is.stepFinish(event)
@@ -3069,7 +3069,7 @@ describe("SessionRunnerLLM", () => {
                 : event,
             ),
             summary
-              ? [LLMEvent.textDelta({ id: "summary-recovered", text: "### Active\n- Recovered summary" })]
+              ? [LLMEvent.textDelta({ id: "summary-recovered", text: "## Done\n- Recovered summary" })]
               : invalid,
           )
           const compact = yield* s.session.compact({ sessionID })
@@ -3077,13 +3077,13 @@ describe("SessionRunnerLLM", () => {
 
           expect(s.requests).toHaveLength(2)
           expect(s.requests[1].messages.slice(0, -1)).toEqual([...s.requests[0].messages])
-          expect(userTexts(s.requests[1]).at(-1)).toContain("did not fill in the required summary template")
+          expect(userTexts(s.requests[1]).at(-1)).toContain("did not use the required headings")
           expect(s.requests.every((request) => request.toolChoice === undefined)).toBe(true)
           expect(s.executions).toEqual([])
           expect(JSON.stringify(yield* s.messages)).not.toContain("rejected-summary-state")
           expect((yield* s.messages).find((message) => message.id === compact.id)).toMatchObject(
             summary
-              ? { status: "completed", summary: "### Active\n- Recovered summary" }
+              ? { status: "completed", summary: "## Done\n- Recovered summary" }
               : {
                   status: "failed",
                   error: {
@@ -3142,17 +3142,17 @@ describe("SessionRunnerLLM", () => {
         usage: { nonCachedInputTokens: 10 },
         providerMetadata: { openai: { responseId: "discarded-draft" } },
       },
-      LLMEvent.textDelta({ id: "draft", text: "## Objective\n- Partial draft" }),
+      LLMEvent.textDelta({ id: "draft", text: "## Goal\n- Partial draft" }),
     )
     yield* s.llm.push(
       TestLLM.failAfter(streamDisconnected(), ...draft.slice(0, -1)),
       draft,
       TestLLM.complete(
         { reason: { normalized: "error" } },
-        LLMEvent.textDelta({ id: "failed", text: "## Objective\n- Failed draft" }),
+        LLMEvent.textDelta({ id: "failed", text: "## Goal\n- Failed draft" }),
       ),
       Stream.fail(rateLimited(60_000)),
-      TestLLM.textWithUsage("## Objective\n- Accepted summary", "accepted", 30),
+      TestLLM.textWithUsage("## Goal\n- Accepted summary", "accepted", 30),
     )
     const compaction = yield* s.session.compact({ sessionID })
     yield* s.resume
@@ -3164,7 +3164,7 @@ describe("SessionRunnerLLM", () => {
     expect(retries[3].decision).toEqual({ retry: true, delay: 60_000 })
     expect((yield* s.messages).find((message) => message.id === compaction.id)).toMatchObject({
       status: "completed",
-      summary: "## Objective\n- Accepted summary",
+      summary: "## Goal\n- Accepted summary",
     })
     expect(JSON.stringify(yield* s.messages)).not.toContain("discarded-draft")
     expect((yield* s.session.get(sessionID))?.tokens.input).toBe(50)
@@ -3274,7 +3274,7 @@ describe("SessionRunnerLLM", () => {
       yield* s.llm.push(
         TestLLM.complete(
           { reason: { normalized: response } },
-          LLMEvent.textDelta({ id: "truncated", text: "## Objective\n- Incomplete summary" }),
+          LLMEvent.textDelta({ id: "truncated", text: "## Goal\n- Incomplete summary" }),
         ),
       )
       const compaction = yield* s.session.compact({ sessionID })
@@ -3366,7 +3366,7 @@ describe("SessionRunnerLLM", () => {
     yield* s.resume
     s.currentModel = testModel("smaller-history", { context: 7_000, output: 1_000 })
     s.requests.length = 0
-    yield* s.llm.push(TestLLM.text("## Objective\n- Recovered", "summary"))
+    yield* s.llm.push(TestLLM.text("## Goal\n- Recovered", "summary"))
     const compaction = yield* s.session.compact({ sessionID })
     yield* s.resume
 
@@ -3389,7 +3389,7 @@ describe("SessionRunnerLLM", () => {
     )
     s.currentModel = testModel("smaller-history", { context: 12_000, output: 1_000 })
     s.requests.length = 0
-    yield* s.llm.push(Stream.fail(payloadTooLarge()), TestLLM.text("## Objective\n- Recovered", "summary"))
+    yield* s.llm.push(Stream.fail(payloadTooLarge()), TestLLM.text("## Goal\n- Recovered", "summary"))
     const compaction = yield* s.session.compact({ sessionID })
     yield* s.resume
 
@@ -3422,7 +3422,7 @@ describe("SessionRunnerLLM", () => {
     s.requests.length = 0
     yield* s.llm.push(
       TestLLM.failAfter(providerRejected({ message: "prompt too long", classification: "context-overflow" })),
-      TestLLM.text("## Objective\n- Recovered", "summary"),
+      TestLLM.text("## Goal\n- Recovered", "summary"),
       TestLLM.text("Recovered", "recovered"),
     )
     yield* s.runPrompt("Continue")
@@ -3443,7 +3443,7 @@ describe("SessionRunnerLLM", () => {
     s.requests.length = 0
     yield* s.llm.push(
       TestLLM.failAfter(providerRejected({ message: "prompt too long", classification: "context-overflow" })),
-      TestLLM.text("## Objective\n- Recovered", "summary"),
+      TestLLM.text("## Goal\n- Recovered", "summary"),
       TestLLM.text("Recovered", "recovered"),
     )
     yield* s.runPrompt("Continue")
@@ -3481,7 +3481,7 @@ describe("SessionRunnerLLM", () => {
     s.requests.length = 0
     yield* s.llm.push(
       TestLLM.failAfter(providerRejected({ message: "Too long", classification: "context-overflow" })),
-      TestLLM.text("## Objective\n- Recovered", "summary"),
+      TestLLM.text("## Goal\n- Recovered", "summary"),
     )
     const compaction = yield* s.session.compact({ sessionID })
     yield* s.resume
@@ -3528,7 +3528,7 @@ describe("SessionRunnerLLM", () => {
     yield* Effect.forEach([0, 1], (index) => s.runPrompt(`Request ${index}`))
     s.currentModel = testModel("smaller-history", { context: 7_000, output: 1_000 })
     s.requests.length = 0
-    yield* s.llm.push(TestLLM.text("## Objective\n- Recovered", "summary"))
+    yield* s.llm.push(TestLLM.text("## Goal\n- Recovered", "summary"))
     yield* s.session.compact({ sessionID })
     yield* s.resume
 
@@ -3550,7 +3550,7 @@ describe("SessionRunnerLLM", () => {
     )
     s.currentModel = testModel("smaller-history", { context: 7_000, output: 1_000 })
     s.requests.length = 0
-    yield* s.llm.push(TestLLM.text("## Objective\n- Recovered", "summary"))
+    yield* s.llm.push(TestLLM.text("## Goal\n- Recovered", "summary"))
     const compaction = yield* s.session.compact({ sessionID })
     yield* s.resume
 
@@ -3562,7 +3562,7 @@ describe("SessionRunnerLLM", () => {
     expect(userTexts(s.requests[0])[0]).not.toContain("Request 15:")
     expect((yield* s.messages).find((message) => message.id === compaction.id)).toMatchObject({
       status: "completed",
-      summary: "## Objective\n- Recovered",
+      summary: "## Goal\n- Recovered",
     })
   })
 
@@ -3647,23 +3647,23 @@ describe("SessionRunnerLLM", () => {
     s.currentModel = compactModel
     s.requests.length = 0
     yield* s.llm.push(
-      TestLLM.text("## Objective\n- Preserve the task", "text-summary"),
+      TestLLM.text("## Goal\n- Preserve the task", "text-summary"),
       TestLLM.textWithUsage("Continued", "text-final", 3_950),
     )
     yield* s.runPrompt("Recent exact request ".repeat(180))
 
     expect(s.requests).toHaveLength(2)
     expect(JSON.stringify(s.requests[0].messages)).toContain("Recent exact request ".repeat(180))
-    expect(userTexts(s.requests[0]).at(-1)).toContain("## Objective")
+    expect(userTexts(s.requests[0]).at(-1)).toContain("## Goal")
     expect(userTexts(s.requests[1])).toHaveLength(1)
-    expect(userTexts(s.requests[1])[0]).toContain("<summary>\n## Objective\n- Preserve the task\n</summary>")
+    expect(userTexts(s.requests[1])[0]).toContain("<summary>\n## Goal\n- Preserve the task\n</summary>")
     expect(userTexts(s.requests[1])[0]).toContain(`[User]: ${"Recent exact request ".repeat(180)}`)
 
     const context = yield* store.context(sessionID)
     expect(context.map((message) => message.type)).toEqual(["compaction", "assistant"])
     expect(context[0]).toMatchObject({
       type: "compaction",
-      summary: "## Objective\n- Preserve the task",
+      summary: "## Goal\n- Preserve the task",
       metadata: { recent: `[User]: ${"Recent exact request ".repeat(180)}` },
     })
     // Only a reference to the kept messages is stored; history rebuilds their text.
@@ -3687,18 +3687,18 @@ describe("SessionRunnerLLM", () => {
     s.requests.length = 0
     s.executions.length = 0
     yield* s.llm.push(
-      TestLLM.text("## Objective\n- Preserve the updated task", "text-summary-2"),
+      TestLLM.text("## Goal\n- Preserve the updated task", "text-summary-2"),
       TestLLM.text("Continued again", "text-final-2"),
     )
     yield* s.runPrompt("Newest exact request ".repeat(180))
 
     expect(s.requests).toHaveLength(2)
-    expect(userTexts(s.requests[0])[0]).toContain("<summary>\n## Objective\n- Preserve the task\n</summary>")
+    expect(userTexts(s.requests[0])[0]).toContain("<summary>\n## Goal\n- Preserve the task\n</summary>")
     expect(userTexts(s.requests[0])[0]).toContain("Recent exact request")
-    expect(userTexts(s.requests[0]).at(-1)).toBe(SessionCompaction.buildPrompt(true))
+    expect(userTexts(s.requests[0]).at(-1)).toBe(SessionCompaction.buildPrompt(true, false, 4_000))
     expect((yield* store.context(sessionID))[0]).toMatchObject({
       type: "compaction",
-      summary: "## Objective\n- Preserve the updated task",
+      summary: "## Goal\n- Preserve the updated task",
       metadata: { recent: `[User]: ${"Newest exact request ".repeat(180)}` },
     })
   })
@@ -3831,16 +3831,16 @@ describe("SessionRunnerLLM", () => {
         providerRejected({ message: "prompt too long", classification: "context-overflow" }),
         LLMEvent.stepStart({ index: 0 }),
       ),
-      TestLLM.text("## Objective\n- Recover overflow", "text-summary"),
+      TestLLM.text("## Goal\n- Recover overflow", "text-summary"),
       TestLLM.text("Recovered", "text-final"),
     )
     yield* s.runPrompt("Continue")
 
     expect(s.requests).toHaveLength(3)
-    expect(userTexts(s.requests[1]).at(-1)).toContain("## Objective")
-    expect(userTexts(s.requests[2])[0]).toContain("<summary>\n## Objective\n- Recover overflow\n</summary>")
+    expect(userTexts(s.requests[1]).at(-1)).toContain("## Goal")
+    expect(userTexts(s.requests[2])[0]).toContain("<summary>\n## Goal\n- Recover overflow\n</summary>")
     expect(yield* s.context).toMatchObject([
-      { type: "compaction", summary: "## Objective\n- Recover overflow" },
+      { type: "compaction", summary: "## Goal\n- Recover overflow" },
       { type: "assistant", finish: "stop" },
     ])
     yield* replaySessionProjection(sessionID)
@@ -3861,7 +3861,7 @@ describe("SessionRunnerLLM", () => {
     yield* s.admit("Continue")
     yield* s.llm.push(
       TestLLM.failAfter(providerRejected({ message: "prompt too long", classification: "context-overflow" })),
-      TestLLM.text("## Objective\n- Overflow summary", "overflow-summary"),
+      TestLLM.text("## Goal\n- Overflow summary", "overflow-summary"),
       TestLLM.text("Recovered", "overflow-recovered"),
       TestLLM.stop(),
       TestLLM.stop(),
@@ -3902,7 +3902,7 @@ describe("SessionRunnerLLM", () => {
       "Initial context",
     ])
     expect(systemTexts(s.requests[2])).toContain("Changed during compaction")
-    expect(userTexts(s.requests[2])[0]).toContain("<summary>\n## Objective\n- Overflow summary\n</summary>")
+    expect(userTexts(s.requests[2])[0]).toContain("<summary>\n## Goal\n- Overflow summary\n</summary>")
     expect(userTexts(s.requests[2]).join("\n")).not.toContain("Queued during compaction")
     expect(userTexts(s.requests[2]).join("\n")).not.toContain("Steered during compaction")
     expect((yield* s.inbox).map((item) => item.id)).toEqual([queued.id, steered.id])
@@ -4117,14 +4117,14 @@ describe("SessionRunnerLLM", () => {
     s.currentModel = unknownContextModel
     yield* s.llm.push(
       TestLLM.failAfter(providerRejected({ message: "prompt too long", classification: "context-overflow" })),
-      TestLLM.text("## Objective\n- Recover unknown limit", "text-summary-unknown-limit"),
+      TestLLM.text("## Goal\n- Recover unknown limit", "text-summary-unknown-limit"),
       TestLLM.text("Recovered", "text-final-unknown-limit"),
     )
     yield* s.runPrompt("Continue")
 
     expect(s.requests).toHaveLength(3)
     expect(yield* s.context).toMatchObject([
-      { type: "compaction", summary: "## Objective\n- Recover unknown limit" },
+      { type: "compaction", summary: "## Goal\n- Recover unknown limit" },
       { type: "assistant", finish: "stop" },
     ])
   })
@@ -4133,14 +4133,14 @@ describe("SessionRunnerLLM", () => {
     yield* setupOverflowRecovery(s)
     s.currentModel = undersizedContextModel
     yield* s.llm.push(
-      TestLLM.text("## Objective\n- Recover undersized limit", "text-summary-undersized-limit"),
+      TestLLM.text("## Goal\n- Recover undersized limit", "text-summary-undersized-limit"),
       TestLLM.text("Recovered", "text-final-undersized-limit"),
     )
     yield* s.runPrompt("Continue")
 
     expect(s.requests).toHaveLength(2)
     expect(yield* s.context).toMatchObject([
-      { type: "compaction", summary: "## Objective\n- Recover undersized limit" },
+      { type: "compaction", summary: "## Goal\n- Recover undersized limit" },
       { type: "assistant", finish: "stop" },
     ])
   })
@@ -4152,7 +4152,7 @@ describe("SessionRunnerLLM", () => {
         providerRejected({ message: "prompt too long", classification: "context-overflow" }),
         LLMEvent.stepStart({ index: 0 }),
       )
-    yield* s.llm.push(overflow(), TestLLM.text("## Objective\n- Recover once", "text-summary"), overflow())
+    yield* s.llm.push(overflow(), TestLLM.text("## Goal\n- Recover once", "text-summary"), overflow())
     yield* s.admit("Continue")
     expect((yield* s.resume.pipe(Effect.flip)).message).toBe("prompt too long")
 
@@ -4176,14 +4176,14 @@ describe("SessionRunnerLLM", () => {
       ),
     )
     yield* s.llm.push(
-      TestLLM.text("## Objective\n- Recover raw overflow", "text-summary"),
+      TestLLM.text("## Goal\n- Recover raw overflow", "text-summary"),
       TestLLM.text("Recovered", "text-final"),
     )
     yield* s.runPrompt("Continue")
 
     expect(s.requests).toHaveLength(3)
     expect(yield* s.context).toMatchObject([
-      { type: "compaction", summary: "## Objective\n- Recover raw overflow" },
+      { type: "compaction", summary: "## Goal\n- Recover raw overflow" },
       { type: "assistant", finish: "stop" },
     ])
   })
@@ -4216,33 +4216,33 @@ describe("SessionRunnerLLM", () => {
     yield* s.runPrompt("Earlier question")
     s.requests.length = 0
     yield* s.llm.push(
-      TestLLM.text("## Objective\n- Preserve the task", "text-budget-summary"),
+      TestLLM.text("## Goal\n- Preserve the task", "text-budget-summary"),
       TestLLM.text("Continued", "text-budget-final"),
     )
     yield* s.runPrompt("Recent request ".repeat(400))
 
     expect(s.requests).toHaveLength(2)
-    expect(userTexts(s.requests[0]).at(-1)).toContain("## Objective")
+    expect(userTexts(s.requests[0]).at(-1)).toContain("## Goal")
     // The summary may use the whole 30k reserve of a 200k window.
     expect(s.requests[0]?.maxTokens).toBe(30_000)
     expect(s.requests[1]?.maxTokens).toBe(32_000)
   })
 
   scenario("keeps the summary its room on a small window", function* (s) {
-    // 85% of 64k would leave 9.6k for the summary, so the 16k reserve sets the ceiling at 48k instead.
+    // A 64k window compacts at 85% (54.4k), which leaves the summary 9.6k of output, above its 5.1k target.
     s.currentModel = smallWindowModel
     yield* s.llm.push(TestLLM.textWithUsage("Earlier answer", "text-small-first", 59_000))
     yield* s.runPrompt("Earlier question")
     s.requests.length = 0
     yield* s.llm.push(
-      TestLLM.text("## Objective\n- Preserve the task", "text-small-summary"),
+      TestLLM.text("## Goal\n- Preserve the task", "text-small-summary"),
       TestLLM.text("Continued", "text-small-final"),
     )
     yield* s.runPrompt("Recent request ".repeat(400))
 
     expect(s.requests).toHaveLength(2)
-    expect(userTexts(s.requests[0]).at(-1)).toContain("## Objective")
-    expect(s.requests[0]?.maxTokens).toBe(16_000)
+    expect(userTexts(s.requests[0]).at(-1)).toContain("## Goal")
+    expect(s.requests[0]?.maxTokens).toBe(9_600)
     expect(s.requests[1]?.maxTokens).toBe(16_000)
   })
 
@@ -4276,7 +4276,7 @@ describe("SessionRunnerLLM", () => {
     yield* setupOverflowRecovery(s)
     yield* s.llm.push(
       TestLLM.failAfter(providerRejected({ message: "prompt too long", classification: "context-overflow" })),
-      TestLLM.text("## Objective\n- Interrupted", "text-summary"),
+      TestLLM.text("## Goal\n- Interrupted", "text-summary"),
     )
     const first = yield* s.llm.gate()
     yield* s.admit("Continue")
@@ -5157,7 +5157,7 @@ describe("SessionRunnerLLM", () => {
     yield* s.bus.publish(SessionEvent.Compaction.Ended, {
       sessionID,
       reason: "manual",
-      text: "## Objective\n- Earlier completed checkpoint",
+      text: "## Goal\n- Earlier completed checkpoint",
     })
     yield* s.bus.publish(SessionEvent.Compaction.Started, {
       sessionID,
@@ -5174,17 +5174,17 @@ describe("SessionRunnerLLM", () => {
     const run = yield* s.resumePaused
     expect((yield* s.messages).filter((message) => message.type === "compaction").toReversed()).toMatchObject([
       { id: first, status: "failed", reason: "manual", error: { type: "compaction.interrupted" } },
-      { id: completed, status: "completed", summary: "## Objective\n- Earlier completed checkpoint" },
+      { id: completed, status: "completed", summary: "## Goal\n- Earlier completed checkpoint" },
       { id: last, status: "failed", reason: "auto", error: { type: "compaction.interrupted" } },
     ])
     yield* run.finish
 
-    yield* s.llm.push(TestLLM.text("## Objective\n- New checkpoint", "new-summary"))
+    yield* s.llm.push(TestLLM.text("## Goal\n- New checkpoint", "new-summary"))
     const next = yield* s.session.compact({ sessionID })
     yield* s.session.wait(sessionID)
     expect((yield* s.messages).find((message) => message.id === next.id)).toMatchObject({
       status: "completed",
-      summary: "## Objective\n- New checkpoint",
+      summary: "## Goal\n- New checkpoint",
     })
     expect(
       (yield* s.messages).filter((message) => message.type === "compaction" && message.status === "running"),
@@ -5199,7 +5199,7 @@ describe("SessionRunnerLLM", () => {
       reason: "manual",
       inputID: previous,
     })
-    yield* s.llm.push(TestLLM.text("## Objective\n- New checkpoint", "new-summary"))
+    yield* s.llm.push(TestLLM.text("## Goal\n- New checkpoint", "new-summary"))
     const gate = yield* s.llm.gate()
     const next = yield* s.session.compact({ sessionID })
     yield* gate.started
@@ -5356,7 +5356,7 @@ describe("SessionRunnerLLM", () => {
     yield* s.bus.publish(SessionEvent.Compaction.Ended, {
       sessionID,
       reason: "manual",
-      text: "## Objective\n- Checkpoint",
+      text: "## Goal\n- Checkpoint",
     })
     const done = SessionMessage.ID.create()
     yield* startStep(done)
@@ -6674,14 +6674,14 @@ describe("SessionRunnerLLM", () => {
         reason: { normalized: "length" },
         usage: { inputTokens: 199_994, nonCachedInputTokens: 199_994, outputTokens: 0 },
       }),
-      TestLLM.text("## Objective\n- summary", "summary"),
+      TestLLM.text("## Goal\n- summary", "summary"),
       TestLLM.text("Done", "done"),
     )
 
     yield* s.runPrompt("Large prompt")
 
     expect(s.requests).toHaveLength(3)
-    expect(userTexts(s.requests[1]).at(-1)).toContain("Summarize only what the user and the assistant said and did")
+    expect(userTexts(s.requests[1]).at(-1)).toContain("Do not call tools. Write a summary")
     expect((yield* s.messages).filter((message) => message.type === "compaction")).toMatchObject([
       { status: "completed" },
     ])

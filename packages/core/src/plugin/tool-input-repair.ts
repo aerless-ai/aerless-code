@@ -18,6 +18,8 @@ import { definition, normalizeContent } from "../tool/runtime.js"
 // - Positional tuple: { pair: ["2", "false"] } -> { pair: [2, false] }
 // - Typed dictionary: { counts: { first: "2" } } -> { counts: { first: 2 } }
 // - Nested fields and local references: { items: [{ count: "2" }] } -> { items: [{ count: 2 }] }
+// - Field names from other harnesses: { file_path: "a", old_string: "x" } -> { path: "a", oldString: "x" }
+// - A tool name off by case, separators or one typo, when exactly one tool fits: "Read", "web_fetch", "gerp"
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
 const maxDepth = 6
@@ -26,7 +28,48 @@ const maxDepth = 6
 const aliases = new Map([
   ["bash", "shell"],
   ["Bash", "shell"],
+  ["run_shell_command", "shell"],
+  ["execute_command", "shell"],
+  ["str_replace", "edit"],
+  ["read_file", "read"],
+  ["write_file", "write"],
 ])
+
+// Field names models carry over from other harnesses, used only when the schema has the target and not the alias.
+const fieldAliases = new Map([
+  ["file_path", "path"],
+  ["filepath", "path"],
+  ["filePath", "path"],
+  ["filename", "path"],
+  ["file", "path"],
+  ["run_in_background", "background"],
+  ["cmd", "command"],
+  ["old_str", "oldString"],
+  ["new_str", "newString"],
+])
+
+const loose = (name: string) => name.toLowerCase().replace(/[_-]/g, "")
+
+/** The one tool a mistyped name most likely meant: same name ignoring case and separators, or one typo away. */
+const closestTool = <T extends { readonly id: string }>(tools: ReadonlyArray<T>, called: string) => {
+  const wanted = loose(called)
+  const same = tools.filter((tool) => loose(tool.id) === wanted)
+  if (same.length === 1) return same[0]
+  if (same.length > 1 || wanted.length < 4) return undefined
+  const near = tools.filter((tool) => oneEditApart(loose(tool.id), wanted))
+  return near.length === 1 ? near[0] : undefined
+}
+
+const oneEditApart = (a: string, b: string) => {
+  if (Math.abs(a.length - b.length) > 1 || a === b) return false
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a]
+  const at = [...short].findIndex((char, index) => char !== long[index])
+  if (at === -1) return true
+  // A swap of two neighbours counts as one typo too.
+  if (short.length === long.length && short[at + 1] === long[at] && short[at] === long[at + 1])
+    return short.slice(at + 2) === long.slice(at + 2)
+  return short.length === long.length ? short.slice(at + 1) === long.slice(at + 1) : short.slice(at) === long.slice(at + 1)
+}
 
 export const Plugin = define({
   id: "opencode.tool.input.repair",
@@ -45,10 +88,15 @@ export const Plugin = define({
           if (event.tool === "execute") return
           const tools = event.info ? [] : yield* ctx.tool.list()
           const alias = aliases.get(event.tool)
-          const aliased = alias === undefined ? undefined : tools.find((tool) => tool.id === alias)
           // A call to a Code Mode tool at the top level runs as a Code Mode call; see Tool's snapshot.execute.
-          const target =
-            aliased ?? tools.find((tool) => tool.id === event.tool || CodeModeTool.qualifiedName(tool) === event.tool)
+          const exact = tools.find((tool) => tool.id === event.tool || CodeModeTool.qualifiedName(tool) === event.tool)
+          const aliased =
+            alias !== undefined
+              ? tools.find((tool) => tool.id === alias)
+              : event.info || exact
+                ? undefined
+                : closestTool(tools, event.tool)
+          const target = aliased ?? exact
           const tool = event.info ?? target
           if (!tool) return
           const called = event.tool
@@ -160,8 +208,9 @@ function repairObject(
   const required = Array.isArray(schema.required) ? schema.required : []
   const patterned = Predicate.isObject(schema.patternProperties)
   const composed = Array.isArray(schema.allOf) || Array.isArray(schema.anyOf) || Array.isArray(schema.oneOf)
+  const renamed = renameFields(parsed, properties, patterned || composed)
 
-  return Object.keys(parsed).reduce<Record<string, unknown>>((result, key) => {
+  return Object.keys(renamed).reduce<Record<string, unknown>>((result, key) => {
     const current = result[key]
     const declared = Object.hasOwn(properties, key)
     const property = declared ? properties[key] : !patterned ? schema.additionalProperties : undefined
@@ -189,7 +238,33 @@ function repairObject(
 
     const repaired = repair(current, property, root, depth + 1)
     return repaired === current ? result : { ...result, [key]: repaired }
-  }, parsed)
+  }, renamed)
+}
+
+/** Moves undeclared fields to the declared field they clearly mean (`old_string` -> `oldString`, `file_path` -> `path`). */
+function renameFields<T extends Record<PropertyKey, unknown>>(
+  value: T,
+  properties: Record<string, unknown>,
+  open: boolean,
+): T {
+  if (open) return value
+  const declared = Object.keys(properties)
+  const entries = Object.entries(value)
+  const moves = entries.flatMap(([key]) => {
+    if (Object.hasOwn(properties, key)) return []
+    const alias = fieldAliases.get(key)
+    const target =
+      alias !== undefined && Object.hasOwn(properties, alias)
+        ? alias
+        : declared.filter((name) => loose(name) === loose(key)).at(0)
+    if (target === undefined || Object.hasOwn(value, target)) return []
+    return [[key, target] as const]
+  })
+  if (moves.length === 0) return value
+  // Two fields aiming at one target is ambiguous; leave both for validation to report.
+  const targets = moves.map((move) => move[1])
+  const renames = new Map(moves.filter((move) => targets.indexOf(move[1]) === targets.lastIndexOf(move[1])))
+  return Object.fromEntries(entries.map(([key, item]) => [renames.get(key) ?? key, item])) as T
 }
 
 function repairArray(

@@ -15,16 +15,19 @@ export const MAX_RESPONSE_BYTES = MAX_MARKDOWN_BYTES
 export const DEFAULT_TIMEOUT_SECONDS = 30
 export const MAX_TIMEOUT_SECONDS = 120
 
-export const description = `Fetch content from an HTTP or HTTPS URL and return it as text, markdown, or HTML. Markdown is the default.
+export const description = `Fetch content from an HTTP or HTTPS URL and return it as readable text or markdown (the default). Pages are never returned as raw HTML.
 
-Use a more targeted tool when one is available. This tool is read-only. Large text results may be replaced with a preview while the complete output is retained in managed storage.`
+Use a more targeted tool when one is available. This tool is read-only. Long pages are cut, with a note saying how much was shown.`
+
+/** Characters of page text the model gets; about 7,500 tokens, so a page fits small context windows. */
+export const MAX_OUTPUT_CHARS = 30_000
 
 const Timeout = Schema.Finite.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(MAX_TIMEOUT_SECONDS))
 
 export const Input = Schema.Struct({
   url: Schema.String.annotate({ description: "The HTTP or HTTPS URL to fetch content from" }),
   format: Schema.Literals(["text", "markdown", "html"])
-    .annotate({ description: "The format to return the content in. Defaults to markdown." })
+    .annotate({ description: "The format to return the content in: markdown (default) or text. html is treated as markdown." })
     .pipe(Schema.withDecodingDefaultKey(Effect.succeed("markdown" as const))),
   timeout: Schema.optionalKey(Timeout).annotate({
     description: `Optional timeout in seconds (maximum: ${MAX_TIMEOUT_SECONDS})`,
@@ -118,10 +121,15 @@ const isImageAttachment = (mime: string) =>
   mime.startsWith("image/") && mime !== "image/svg+xml" && mime !== "image/vnd.fastbidsheet"
 const convert = (content: string, contentType: string, format: Format) => {
   if (!contentType.includes("text/html")) return content
-  if (format === "markdown") return convertHTMLToMarkdown(content)
+  // Raw HTML costs a small model most of its context for little text, so html returns markdown too.
   if (format === "text") return extractTextFromHTML(content)
-  return content
+  return convertHTMLToMarkdown(content)
 }
+
+const cap = (text: string) =>
+  text.length <= MAX_OUTPUT_CHARS
+    ? text
+    : `${text.slice(0, MAX_OUTPUT_CHARS)}\n\n[Page cut: showing the first ${MAX_OUTPUT_CHARS} of ${text.length} characters. Fetch a more specific URL for the rest.]`
 
 export const Plugin = {
   id: "opencode.tool.webfetch",
@@ -181,7 +189,7 @@ export const Plugin = {
               )
               const content = new TextDecoder().decode(body)
               const output = yield* Effect.try({
-                try: () => convert(content, contentType, input.format),
+                try: () => cap(convert(content, contentType, input.format)),
                 catch: (error) => error,
               })
               return { output: { contentType, output }, content: output, metadata: { contentType } }

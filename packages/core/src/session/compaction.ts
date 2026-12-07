@@ -19,11 +19,15 @@ import type { SessionCompactionResult } from "@opencode/plugin/effect/session"
 import type { SessionError } from "@opencode/schema/session-error"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Clock, Context, DateTime, Effect, Exit, Fiber, Layer, Result, Scope, Stream } from "effect"
+import { FSUtil } from "@opencode/util/fs-util"
 import { Agent } from "../agent.js"
 import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
+import { FileAccess } from "../file-access.js"
 import { llmClient } from "../effect/app-node-platform.js"
+import { Location } from "../location.js"
 import { Model } from "../model.js"
+import { Permission } from "../permission.js"
 import { State } from "../state.js"
 import { Token } from "../util/token.js"
 import type { SessionContext } from "./context.js"
@@ -31,6 +35,7 @@ import { SessionEvent } from "./event.js"
 import { SessionHistory } from "./history.js"
 import type { SessionMessage } from "./message.js"
 import { SessionModelRequest } from "./model-request.js"
+import { SessionNotes } from "./notes.js"
 import { SessionRunnerModel } from "./runner/model.js"
 import { SessionRunnerRetry } from "./runner/retry.js"
 import { toLLMMessages } from "./runner/to-llm-message.js"
@@ -40,10 +45,10 @@ import { SessionUsage } from "./usage.js"
 
 export type Settings = {
   auto: boolean
-  /** Room kept free below the model's limits before compacting: a share such as "20%", or tokens. Unset keeps 15%, and at least 16k, free. */
+  /** Room kept free below the model's limits before compacting: a share such as "20%", or tokens. Unset uses `thresholds`. */
   buffer?: number | string
-  /** Tokens of recent conversation kept verbatim beside the summary. */
-  keep: number
+  /** Tokens of recent conversation kept verbatim beside the summary. Unset scales with the window (`thresholds`). */
+  keep?: number
   /** Summarize in the background as the context nears the threshold, so automatic compaction can swap it in. */
   background: boolean
 }
@@ -77,6 +82,17 @@ export interface Interface extends State.Transformable<Editor> {
     context: Effect.Effect<SessionContext.Loaded, E>,
     estimate?: Estimate,
   ) => Effect.Effect<void, E>
+  /**
+   * The cheaper step before a summary: once the prompt passes `thresholds().clear`, old tool outputs are replaced by a
+   * one-line stub. Every call's name and input stays, and so do the newest outputs. The cut only moves forward while
+   * it frees enough, so the cached prefix stays stable between cuts.
+   */
+  readonly clearToolOutputs: (
+    context: SessionContext.Loaded,
+    estimate: Estimate,
+  ) => { readonly context: SessionContext.Loaded; readonly estimate: Estimate }
+  /** Rewrites the chat's notes and transcript files from its stored history (see `SessionNotes`). Never fails. */
+  readonly refreshNotes: (session: SessionContext.Loaded["session"]) => Effect.Effect<void>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionCompaction") {}
@@ -124,14 +140,8 @@ const NOTHING_TO_COMPACT: Failure = { error: { type: "compaction.unavailable", m
 const SHRINK_STEPS = [0.85, 0.7, 0.5, 0.35]
 // The least of the window kept free for the last reply before compaction and for the summary itself.
 const RESERVE_MIN = 16_000
-/**
- * Share of the window kept free before automatic compaction. Above `RESERVE_MIN`, the margin between it and
- * `summaryRoom` absorbs a large step past the trigger, so the whole conversation still goes out unchanged and reuses
- * the cache. Single steps grew by up to ~22k tokens at p99 in real sessions.
- */
-const RESERVE_SHARE = 0.15
-/** A common window size, assumed for the compaction request when the model's window is unknown. */
-const UNKNOWN_WINDOW = 200_000
+/** The window assumed when the provider lists none; the desktop app's default for custom models. */
+export const UNKNOWN_WINDOW = 128_000
 /** A summary gets at least this much output, or the room left if less, even when the estimate margin leaves less. */
 const SUMMARY_OUTPUT_FLOOR = 32_000
 /**
@@ -145,14 +155,13 @@ const OMITTED = 4
 const TRANSCRIPT_LEVELS = [0, OUTPUTS_CLIPPED, OUTPUTS_REMOVED, USER_ONLY, OMITTED]
 /** Characters kept, from the start and end, of a cut tool input, tool output, or user message. */
 const TRANSCRIPT_CLIP = 2_000
+/** Most of one file, and of all files, read back into context after a compaction. */
+const RELOAD_FILE_BYTES = 32 * 1024
+const RELOAD_FILES_BYTES = 128 * 1024
+/** Less room than this left for a file after a compaction, and it is only named. */
+const RELOAD_MIN_BYTES = 1024
 const IMAGE_TOKEN_ESTIMATE = 1_500
 const PDF_TOKEN_ESTIMATE = 2_000
-/**
- * Tokens before the ceiling at which a background summary starts. Writing one takes 30–60 s, and in that time the
- * conversation grows by a few thousand tokens at the median but by 25k or more one time in twenty, when large file
- * reads arrive together. How far ahead to start depends on that growth, not on the window, so the lead is fixed.
- */
-const PRECOMPUTE_LEAD = 60_000
 /** Prompt caches expire this long after their last use unless the model sets `cache.ttl`. */
 const CACHE_LIFETIME = 5 * 60_000
 /** A background summary starts only while this much of the latest response's cache lifetime is left. */
@@ -167,85 +176,99 @@ const PRECOMPUTED_TAIL_SHARE = 0.4
 /** Failed background summaries after which no new one starts until the next compaction. */
 const PRECOMPUTE_MAX_FAILURES = 2
 
-const SUMMARY_TEMPLATE = `You MUST use this format for your response (you may omit sections that aren't applicable). Do not include the <template> tags in your response.
-<template>
-## Objective
-- [one or two brief sentences describing what the user is trying to accomplish]
+/** User messages a summary keeps word for word; older ones are summarised. */
+const VERBATIM_USER_MESSAGES = 8
+/** Share of the window the user messages section of a summary may take. */
+const USER_MESSAGES_SHARE = 0.25
 
-## Requirements
-- [constraints, preferences, requirements, and scope boundaries stated by the user, or "(none)"]
+/** Sections of a summary, in order, each with what goes in it. `cap` is the user messages section's size in tokens. */
+const sections = (cap: number) => [
+  [
+    "User messages",
+    `oldest first: the latest ${VERBATIM_USER_MESSAGES} the user sent word for word, each older one summarised in one line; a pasted file or log may be cut to its first and last lines with [cut]; keep this section under about ${cap} tokens`,
+  ],
+  ["Goal", "the user's words"],
+  ["User instructions and preferences", "quote every constraint and correction"],
+  ["Decisions", "what was chosen and why; what was rejected"],
+  ["Files", "path: change, or why it matters; at most 15"],
+  ["Errors and fixes", "error -> cause -> fix; what failed"],
+  ["Done", ""],
+  ["In progress", "the exact stopping point"],
+  ["Open tasks", "requested first, then implied"],
+  ["Next step", "one action; quote the user request it serves"],
+] as const
 
-## Decisions
-- [decisions already made and why, or "(none)"]
+const HEADINGS = sections(0).map(([name]) => `## ${name}`)
 
-## Work State
-Break the objective into smaller goals and report which are completed, which are being worked on, and which are blocked.
-### Completed
-- [goals that have been completed; otherwise "(none)"]
-
-### Active
-- [goals currently being worked on; otherwise "(none)"]
-
-### Blocked
-- [anything blocking progress, and why; otherwise "(none)"]
-
-## Next Move
-1. [ordered list of next actions, or "(none)"]
-
-## Relevant Files
-List the files and directories, other than the current working directory, that another agent would need to open to continue this work. Include at most 15, most important first. Do not list every file that was read or changed. Include paths outside the current working directory when relevant. If none, write "(none)".
-- \`[file or directory path]\`: [brief reason it matters]
-
-## Important Context
-- [facts the next agent cannot continue without and cannot easily find on its own; or "(none)"]
-</template>`
-
-const SUMMARY_RULES = `Rules:
-- Keep each section concise. Use terse, single-line bullets, not prose paragraphs or nested lists.
-- Prefer short references over detailed restatement. It is fine to leave out information the next agent can recover from the code or the files listed above.
-- Preserve exact file paths, symbols, commands, error strings, URLs, and identifiers.
-- Carry forward only user questions or requests that remain unanswered or require further action. Do not repeat ones that newer history has answered or resolved. Preserve exact wording when carrying one forward.
-- Preserve consequential workflow state, including whether changes are uncommitted, committed, pushed, under review, or merged.
-- Do not mention the summary process or that context was compacted.`
-
-export const buildPrompt = (update: boolean, legacy = false) => {
-  const shared = [
-    "Summarize only what the user and the assistant said and did. Leave out instructions and setup the assistant was given rather than told by the user: repository conventions, instruction files such as AGENTS.md, and environment details like the session ID. The next agent receives current versions of all of these separately.",
-    SUMMARY_TEMPLATE,
-    SUMMARY_RULES,
-    "Do not continue the task or call tools.",
-    "Return only the structured summary in the requested format. Do not include a preamble, explanation, or other commentary.",
-  ]
-  if (!update) {
-    return [
-      "You MUST summarize the conversation above into a structured summary that will be given to another agent to resume the work.",
-      ...shared,
-    ].join("\n\n")
-  }
-  return [
-    "Update the existing checkpoint in the conversation above into one consolidated summary.",
-    // Before #48058 (Sep 2026), summaries kept nearly everything: every file touched, per-edit changelogs,
-    // restated AGENTS.md conventions, and an "Additional Context" section that grew on every update. The
-    // preserve-first update prompt would carry that detail forward indefinitely, so a checkpoint from that
-    // template is rewritten once at the current level of detail. The rewrite uses the new headings, so later
-    // updates skip this. Remove once no session still in use has a latest checkpoint older than #48058.
-    ...(legacy
+/** `window` sizes the user messages section; unknown windows use `UNKNOWN_WINDOW`. */
+export const buildPrompt = (update: boolean, legacy = false, window = 0) =>
+  [
+    "Do not call tools. Write a summary another agent will use to continue this exact work. Recall matters more than brevity; use terse bullets.",
+    "Copy exactly, never paraphrase: paths, function names, commands, error text, URLs, IDs, numbers.",
+    "Leave out setup the assistant was given rather than told by the user, such as instruction files and environment details; the next agent gets those separately.",
+    ...(update
       ? [
-          "The existing checkpoint was written with an earlier format that recorded far more detail than this one asks for. Rewrite it at the level of detail described below rather than carrying its detail forward. Keep its requirements, decisions, and open questions; they came from earlier conversation with the user.",
+          "The conversation opens with an earlier checkpoint. Merge it and everything after it into one summary. Carry the earlier user messages forward with the new ones, under the same rule: the latest word for word, older ones summarised. Newer history wins over the checkpoint; drop only what it clearly resolved or replaced.",
+          ...(legacy ? ["The earlier checkpoint uses older headings. Move its content under the headings below."] : []),
+          "Do not copy the <conversation-checkpoint>, <summary> or <recent-context> tags.",
         ]
       : []),
-    "Newer history always takes precedence over the existing checkpoint. Preserve previous information unless newer history clearly contradicts, supersedes, resolves, or makes it stale. If something is no longer relevant to continuing the work, you may remove it.",
-    "Incorporate newer requirements, decisions, progress, and context. Reconcile Work State and Next Move: move completed work out of Active, remove resolved blockers and answered questions, and preserve unresolved or pending work.",
-    "Return only the updated Markdown sections. Do not reproduce the `<conversation-checkpoint>`, `<summary>`, or `<recent-context>` wrapper tags from the previous checkpoint.",
-    ...shared,
+    [
+      'Headings (write "(none)" if empty):',
+      ...sections(Math.floor((window > 0 ? window : UNKNOWN_WINDOW) * USER_MESSAGES_SHARE)).map(
+        ([name, hint]) => `## ${name}${hint ? ` (${hint})` : ""}`,
+      ),
+    ].join("\n"),
+    "Return only the summary, starting with the first heading. Do not mention that this is a summary.",
   ].join("\n\n")
-}
 
 const NUDGE =
-  "The previous response did not fill in the required summary template. Do not call tools. Return the summary as text using the exact section headings from the template."
+  "The previous response did not use the required headings. Do not call tools. Return the summary as text using the exact section headings."
 
-/** Summaries written with the previous template carry this catch-all heading. */
-const LEGACY_HEADING = "## Additional Context"
+/** Summaries written with the earlier OpenCode template open with this heading. */
+const isLegacy = (summary: string) => summary.includes("## Objective")
+
+/**
+ * Context sizes for a window of `window` tokens (unknown: `UNKNOWN_WINDOW`). Tuned so a 32k model still keeps room for
+ * its reply and summary, while a 1M model is not filled past the point where recall drops.
+ *
+ * | window | trigger | clear tool outputs | keep verbatim | background lead |
+ * | 32k    | 27.9k   | 19.6k              | 3.9k          | 8.2k            |
+ * | 128k   | 108.8k  | 76.8k              | 15k           | 32k             |
+ * | 262k   | 180k    | 135k               | 15k           | 60k             |
+ * | 1M     | 400k    | 300k               | 15k           | 60k             |
+ */
+export const thresholds = (window: number) => {
+  const size = window > 0 ? window : UNKNOWN_WINDOW
+  const clamp = (value: number, min: number, max: number) => Math.floor(Math.min(max, Math.max(min, value)))
+  /** Room the summary itself gets as output. */
+  const summary = clamp(size * 0.08, 2_000, 8_000)
+  /** Prompt size at which automatic compaction starts. */
+  const trigger = Math.floor(
+    Math.min(size - Math.max(summary + 2_000, size * 0.12), size * 0.85, Math.max(180_000, size * 0.4)),
+  )
+  return {
+    window: size,
+    summary,
+    trigger,
+    /** Prompt size at which old tool outputs are cleared, a cheaper step before a summary. */
+    clear: Math.floor(Math.min(size * 0.6, trigger * 0.75)),
+    /** Newest tool output, in tokens, that clearing never touches. */
+    protect: clamp(size * 0.25, 6_000, 40_000),
+    /** Clearing only happens when it frees at least this much. */
+    reclaim: clamp(size * 0.08, 2_000, 20_000),
+    /** Recent conversation kept word for word beside a summary. */
+    keep: clamp(size * 0.12, 3_000, 15_000),
+    /** How far before the trigger a background summary starts. */
+    lead: Math.floor(Math.min(60_000, size * 0.25)),
+    /** Budget for re-read files after a compaction: per file, and in all. */
+    file: clamp(size * 0.04, 1_000, 8_000),
+    files: clamp(size * 0.08, 2_000, 25_000),
+    /** Budget for the notes and for skill text re-injected after a compaction. */
+    notes: clamp(size * 0.04, 1_000, 8_000),
+    skills: clamp(size * 0.04, 1_000, 25_000),
+  }
+}
 
 export const layer = Layer.effect(
   Service,
@@ -257,13 +280,17 @@ export const layer = Layer.effect(
     const models = yield* SessionRunnerModel.Service
     const db = (yield* Database.Service).db
     const requests = yield* SessionModelRequest.Service
+    const location = yield* Location.Service
+    const fs = yield* FSUtil.Service
+    const access = yield* FileAccess.Service
+    const permission = yield* Permission.Service
 
     const scope = yield* Scope.Scope
     const precomputed = new Map<SessionContext.Loaded["session"]["id"], Precomputed>()
 
     const state = State.create<Settings, Editor>({
       name: "session-compaction",
-      initial: () => ({ auto: true, keep: 15_000, background: true }),
+      initial: () => ({ auto: true, background: true }),
       editor: (settings) => ({
         configure: (update) => {
           Object.assign(settings, update)
@@ -271,28 +298,62 @@ export const layer = Layer.effect(
       }),
     })
 
-    /** The model that writes the summary, and the request size it aims for. */
+    const resolveRef = (context: SessionContext.Loaded, model: Model.Ref, agent: Agent.ID) =>
+      models
+        .resolve({ ...context.session, model }, catalog.available, { kind: "compaction", agent })
+        .pipe(Effect.orElseSucceed(() => undefined))
+
+    /**
+     * The model that writes the summary, and the request size it aims for. Summarizing never moves to a model whose
+     * window is smaller than the conversation: after a switch to a smaller model, the summary is written by the
+     * earlier, larger one when it is still available, so nothing is cut before it is summarized.
+     */
     const selectModel = Effect.fnUntraced(function* (
       context: SessionContext.Loaded,
       buffer: Settings["buffer"],
       native: boolean,
+      size: number,
     ) {
       const agent = native ? undefined : yield* agents.get(Agent.ID.make("compaction"))
-      const model =
-        (agent?.model &&
-          (yield* models
-            .resolve({ ...context.session, model: agent.model }, catalog.available, {
-              kind: "compaction",
-              agent: agent.id,
-            })
-            .pipe(Effect.orElseSucceed(() => undefined)))) ??
-        context.model
+      const preferred =
+        (agent?.model ? yield* resolveRef(context, agent.model, agent.id) : undefined) ?? context.model
+      const fits = (model: SessionRunnerModel.Resolved) => windowOf(model.limit) >= size + thresholds(windowOf(model.limit)).summary
+      const model = native || fits(preferred) ? preferred : yield* largerModel(context, preferred, fits)
       const ceiling = calculateCeiling(model.limit, buffer)
-      // An unknown window never triggers auto compaction, but the compaction request still needs a size to aim for.
-      const cap = Number.isFinite(ceiling)
-        ? ceiling
-        : calculateCeiling({ ...model.limit, context: UNKNOWN_WINDOW }, buffer)
-      return { context: model === context.model ? context : { ...context, model }, cap }
+      return {
+        context: model === context.model ? context : { ...context, model },
+        // An unknown window never triggers auto compaction, but the compaction request still needs a size to aim for.
+        cap: Number.isFinite(ceiling) ? ceiling : calculateCeiling({ ...model.limit, context: UNKNOWN_WINDOW }, buffer),
+      }
+    })
+
+    /** The first earlier model of this chat that fits `fits`, else the one with the largest window. */
+    const largerModel = Effect.fnUntraced(function* (
+      context: SessionContext.Loaded,
+      preferred: SessionRunnerModel.Resolved,
+      fits: (model: SessionRunnerModel.Resolved) => boolean,
+    ) {
+      const refs = context.messages
+        .flatMap((message) =>
+          message.type === "assistant"
+            ? [message.model]
+            : message.type === "model-switched" && message.previous
+              ? [message.previous]
+              : [],
+        )
+        .toReversed()
+        .filter(
+          (ref, index, all) =>
+            ref.id !== preferred.ref.id &&
+            all.findIndex((other) => other.providerID === ref.providerID && other.id === ref.id) === index,
+        )
+        .slice(0, 3)
+      const candidates = [context.model, ...(yield* Effect.forEach(refs, (ref) => resolveRef(context, ref, context.agent.id)))]
+        .filter((model): model is SessionRunnerModel.Resolved => model !== undefined)
+      return (
+        candidates.find(fits) ??
+        [preferred, ...candidates].reduce((best, model) => (windowOf(model.limit) > windowOf(best.limit) ? model : best))
+      )
     })
 
     const compact = Effect.fn("SessionCompaction.compact")(function* (trigger: Trigger): Effect.fn.Return<Outcome> {
@@ -309,7 +370,13 @@ export const layer = Layer.effect(
       const held = precomputed.get(context.session.id)
       precomputed.delete(context.session.id)
       const native = context.model.compaction?.type === "native"
-      const model = yield* selectModel(context, settings.buffer, native)
+      const keep = settings.keep ?? thresholds(windowOf(context.model.limit)).keep
+      const model = yield* selectModel(
+        context,
+        settings.buffer,
+        native,
+        total(trigger.reason === "manual" ? estimatePrompt(context) : (trigger.estimate ?? estimatePrompt(context))),
+      )
       // The provider just rejected this context, so the estimate ran low; the first attempt already aims below it.
       const budget =
         trigger.reason === "overflow"
@@ -325,18 +392,21 @@ export const layer = Layer.effect(
       const compaction = swapped
         ? Effect.succeed(swapped)
         : native
-          ? compactNatively(selected, budget, settings.keep)
-          : summarize(selected, budget, settings.keep)
+          ? compactNatively(selected, budget, keep)
+          : summarize(selected, budget, keep)
       return yield* compaction.pipe(
         Effect.matchEffect({
-          onSuccess: (result) => publish(selected, result),
+          onSuccess: (result) =>
+            (result.native ? Effect.succeed(result) : withReload(context, result)).pipe(
+              Effect.flatMap((result) => publish(selected, result)),
+            ),
           onFailure: (failure) => publish(selected, failure),
         }),
       )
     })
 
     /**
-     * Once the context is within `PRECOMPUTE_LEAD` of the ceiling, summarizes everything before the latest response
+     * Once the context is within `thresholds().lead` of the ceiling, summarizes everything before the latest response
      * in the background. That is the prefix the provider just processed, so the summary request reads it from the
      * prompt cache. The summary is held, not applied: swapping it in now would rewrite the prefix and throw away the
      * cache for every step until compaction is actually due. One summary is held per Session until compaction takes
@@ -353,13 +423,13 @@ export const layer = Layer.effect(
       if (!settings.background || !settings.auto) return
       const context = yield* load
       if (context.model.compaction?.type === "native") return
-      // An unknown window has an infinite ceiling, which this never reaches. Past the ceiling it still starts: at the
-      // end of a turn, the next prompt then swaps it in instead of waiting for a summary.
+      // Past the ceiling it still starts: at the end of a turn, the next prompt then swaps it in instead of waiting.
       const ceiling = calculateCeiling(context.model.limit, settings.buffer)
+      const limits = thresholds(windowOf(context.model.limit))
       const estimate = given ?? estimatePrompt(context)
       const first = context.messages.find((message) => hasMeasuredPrompt(message, context.model.ref))
       const cycleStart = first?.type === "assistant" && first.tokens ? promptTokens(first.tokens) : 0
-      if (total(estimate) < ceiling - Math.min(PRECOMPUTE_LEAD, (ceiling - cycleStart) / 2)) return
+      if (total(estimate) < ceiling - Math.min(limits.lead, (ceiling - cycleStart) / 2)) return
 
       const anchorIndex = context.messages.findLastIndex((message) => hasMeasuredPrompt(message, context.model.ref))
       const anchor = context.messages[anchorIndex]
@@ -385,9 +455,9 @@ export const layer = Layer.effect(
       const age = (yield* Clock.currentTimeMillis) - DateTime.toEpochMillis(anchor.time.created)
       if (age > cacheLifetime(context.model.cache?.ttl) - CACHE_MARGIN) return
 
-      const model = yield* selectModel(context, settings.buffer, false)
+      const model = yield* selectModel(context, settings.buffer, false, total(estimate))
       const usage: SessionUsage.Recorded[] = []
-      const fiber = yield* summarize({ reason: "auto", context: model.context }, model.cap, settings.keep, {
+      const fiber = yield* summarize({ reason: "auto", context: model.context }, model.cap, settings.keep ?? limits.keep, {
         messages: context.messages.slice(0, anchorIndex),
         usage: (recorded) => usage.push(recorded),
       }).pipe(Effect.forkIn(scope))
@@ -427,6 +497,154 @@ export const layer = Layer.effect(
       return { ...exit.value, metadata: { keepID: held.keepID, ...exit.value.metadata } }
     })
 
+    /**
+     * What the model gets back beside the summary, stored with the compaction so later requests keep it in the same
+     * place: where the full transcript and the notes are on disk, the notes themselves, the most recent files read
+     * fresh from disk, and the skills in use, all within budgets that scale with the window. Instruction files, the
+     * project memory and an open plan need nothing here: compaction starts a new instruction baseline, which reads
+     * them from disk again. A failure here never fails the compaction.
+     */
+    const withReload = (context: SessionContext.Loaded, result: Result) =>
+      Effect.gen(function* () {
+        const notes = yield* SessionNotes.refresh(db, fs, location.project.directory, context.session)
+        const limits = thresholds(windowOf(context.model.limit))
+        const files = yield* recentFiles(context, notes.files, limits)
+        const skills = fitText(
+          notes.skills.map((skill) => ({ label: skill.name, text: skill.text })),
+          limits.skills,
+          limits.skills,
+        )
+        const reload = [
+          `Earlier conversation was compacted. Full transcript: ${notes.transcriptPath}. Notes: ${notes.notesPath}. Read them if you need any detail; do not ask the user to repeat.`,
+          `<chat-notes>\n${clipTokens(notes.notes, limits.notes, notes.notesPath)}\n</chat-notes>`,
+          ...(files.shown.length || files.skipped.length
+            ? [
+                [
+                  "<recent-files>",
+                  ...files.shown.map((file) => `<file path="${file.label}">\n${file.text}\n</file>`),
+                  ...(files.skipped.length ? [`Also used recently (read them if needed): ${files.skipped.join(", ")}`] : []),
+                  "</recent-files>",
+                ].join("\n"),
+              ]
+            : []),
+          ...(skills.shown.length || skills.skipped.length
+            ? [
+                [
+                  "<skills-in-use>",
+                  ...skills.shown.map((skill) => `<skill name="${skill.label}">\n${skill.text}\n</skill>`),
+                  ...(skills.skipped.length ? [`Also loaded earlier: ${skills.skipped.join(", ")}`] : []),
+                  "</skills-in-use>",
+                ].join("\n"),
+              ]
+            : []),
+        ].join("\n\n")
+        return { ...result, metadata: { ...result.metadata, reload } }
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("failed to build the post-compaction reload", { cause }).pipe(Effect.as(result)),
+        ),
+      )
+
+    /**
+     * Up to five of the newest files, read fresh, each cut to `RELOAD_FILE_BYTES` and all to `RELOAD_FILES_BYTES` (less
+     * on small windows), with a note where cut. Only files the read tool's rules already allow are read, so nothing
+     * the user would be asked about, or has denied, is loaded; those are named instead. Never asks the user.
+     */
+    const recentFiles = Effect.fnUntraced(function* (
+      context: SessionContext.Loaded,
+      files: ReadonlyArray<string>,
+      limits: ReturnType<typeof thresholds>,
+    ) {
+      const each = Math.min(RELOAD_FILE_BYTES, limits.file * 4)
+      const budget = Math.min(RELOAD_FILES_BYTES, limits.files * 4)
+      const read = yield* Effect.forEach(files.slice(0, 5), (file) =>
+        readAllowed(context, file, each).pipe(Effect.orElseSucceed(() => undefined), Effect.map((text) => ({ label: file, text }))),
+      )
+      return read.reduce<{ shown: Array<{ label: string; text: string }>; skipped: string[]; used: number }>(
+        (result, file) => {
+          const room = Math.min(each, budget - result.used)
+          if (file.text === undefined || room < RELOAD_MIN_BYTES) return { ...result, skipped: [...result.skipped, file.label] }
+          const text = cutBytes(file.text.text, room, file.text.size)
+          return { ...result, shown: [...result.shown, { label: file.label, text }], used: result.used + Math.min(room, file.text.bytes) }
+        },
+        { shown: [], skipped: [], used: 0 },
+      )
+    })
+
+    /** The first `max` bytes of `file` and its full size, when the read tool's rules allow reading it without asking. */
+    const readAllowed = Effect.fnUntraced(function* (context: SessionContext.Loaded, file: string, max: number) {
+      const target = yield* access.resolve({ path: file, kind: "file" })
+      const request = { sessionID: context.session.id, agent: context.agent.id }
+      if (
+        target.externalDirectory &&
+        !(yield* permission.allows({
+          ...request,
+          action: "external_directory",
+          resources: [target.externalDirectory.resource],
+        }))
+      )
+        return undefined
+      if (!(yield* permission.allows({ ...request, action: "read", resources: [target.resource] }))) return undefined
+      const read = yield* target.environment.files.read(target.absolute, { offset: 0, length: max })
+      const text = new TextDecoder().decode(read.bytes)
+      if (read.info.type !== "file" || text.includes("\u0000")) return undefined
+      return { text, bytes: read.bytes.length, size: read.info.size }
+    })
+
+    /** Per session, the tool calls whose outputs are cleared. Only grows until a compaction or rewind resets it. */
+    const clearing = new Map<SessionContext.Loaded["session"]["id"], { firstID?: SessionMessage.ID; cleared: Set<string> }>()
+
+    const clearToolOutputs = (context: SessionContext.Loaded, estimate: Estimate) => {
+      const sessionID = context.session.id
+      const messages = context.messages
+      // Without a listed window nothing compacts automatically, so nothing is cleared either.
+      if (inputWindow(context.model.limit) <= 0) return { context, estimate }
+      const limits = thresholds(windowOf(context.model.limit))
+      const held = clearing.get(sessionID)
+      // A compaction or rewind since the last cut changed what it refers to.
+      const previous = held && held.firstID === messages[0]?.id ? held.cleared : new Set<string>()
+      if (held && held.cleared !== previous) clearing.delete(sessionID)
+
+      const next = total(estimate) >= limits.clear ? nextCut(messages, context.model.ref, limits, previous) : undefined
+      const cleared = next ? new Set([...previous, ...next.ids]) : previous
+      if (next) clearing.set(sessionID, { firstID: messages[0]?.id, cleared })
+      if (cleared.size === 0) return { context, estimate }
+      // The last count still includes what was just cleared; take it off so compaction decides on the smaller prompt.
+      const freed = next?.freed ?? 0
+      const lowered = {
+        measured: Math.max(0, estimate.measured - freed),
+        estimated: Math.max(0, estimate.estimated - Math.max(0, freed - estimate.measured)),
+      }
+      const stubbed: SessionContext.Loaded = {
+          ...context,
+          messages: messages.map((message) =>
+            message.type !== "assistant" || !message.content.some((part) => part.type === "tool" && cleared.has(part.id))
+              ? message
+              : {
+                  ...message,
+                  content: message.content.map((part) =>
+                    part.type !== "tool" || !cleared.has(part.id) || clearableTokens(part) === 0
+                      ? part
+                      : {
+                          ...part,
+                          state: {
+                            ...part.state,
+                            content: [
+                              {
+                                type: "text" as const,
+                                // The transcript is only rewritten at the end of a turn, so it may not hold this yet.
+                                text: `[${part.name} output cleared to save context; call it again if you still need it]`,
+                              },
+                            ],
+                          },
+                        },
+                  ),
+                },
+          ),
+        }
+      return { context: stubbed, estimate: lowered }
+    }
+
     const due = (context: SessionContext.Loaded, ceiling: number, estimate?: Estimate) => {
       const messages = context.messages
       // A compaction just completed; let the runner rebuild the request from it first.
@@ -435,7 +653,10 @@ export const layer = Layer.effect(
       // An encrypted native window estimates as nothing, so wait for a response to measure it.
       const measured = messages.findLastIndex((message) => hasMeasuredPrompt(message, context.model.ref))
       if (measured < messages.findLastIndex(SessionHistory.isNativeCompaction)) return false
-      return total(estimate ?? estimatePrompt(context)) >= ceiling
+      // After a model switch the last count came from another tokenizer, so it gets a 10% margin.
+      const anchor = messages[measured]
+      const switched = anchor?.type === "assistant" && anchor.model.id !== context.model.ref.id
+      return total(estimate ?? estimatePrompt(context)) * (switched ? 1.1 : 1) >= ceiling
     }
 
     /**
@@ -472,9 +693,13 @@ export const layer = Layer.effect(
       const keepID = background ? undefined : split.keepID
 
       const previous = previousCompaction(messages)
-      const prompt = buildPrompt(previous !== undefined, previous?.summary.includes(LEGACY_HEADING) ?? false)
-      const headings = SUMMARY_TEMPLATE.split("\n").filter((line) => line.startsWith("##"))
-      const filled = (text: string) => text.split("\n").some((line) => headings.includes(line.trim()))
+      const prompt = buildPrompt(
+        previous !== undefined,
+        previous !== undefined && isLegacy(previous.summary),
+        windowOf(context.model.limit),
+      )
+      const filled = (text: string) =>
+        text.split("\n").some((line) => HEADINGS.some((heading) => line.trim().startsWith(heading)))
       const prepared = yield* prepare(context, messages, budget)
       // Size the unchanged request with the number that decided to compact: the last response's count plus an
       // estimate of what came after it. Characters overstate a conversation whose old reasoning the provider drops.
@@ -720,7 +945,7 @@ export const layer = Layer.effect(
       // TODO: Read the previous summary from the hooked request once it no longer merges summary and recent into one
       // message. Until then it is rebuilt from storage, which drops a compaction hook's edits to that message.
       const lead = summary
-        ? toLLMMessages([{ ...summary, metadata: { ...summary.metadata, recent: "" } }], context.model.ref)
+        ? toLLMMessages([{ ...summary, metadata: { ...summary.metadata, recent: "", reload: undefined } }], context.model.ref)
         : request.messages.slice(0, end)
       const recent = summary ? SessionRecentText.kept(summary) : ""
 
@@ -945,6 +1170,12 @@ export const layer = Layer.effect(
           Effect.ensuring(Effect.sync(() => spent.delete(trigger.context.session.id))),
         ),
       precompute,
+      clearToolOutputs,
+      refreshNotes: (session) =>
+        SessionNotes.refresh(db, fs, location.project.directory, session).pipe(
+          Effect.asVoid,
+          Effect.catchCause((cause) => Effect.logWarning("failed to refresh chat notes", { sessionID: session.id, cause })),
+        ),
     })
   }),
 )
@@ -952,7 +1183,19 @@ export const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Agent.node, Bus.node, Database.node, llmClient, Model.node, SessionModelRequest.node, SessionRunnerModel.node],
+  deps: [
+    Agent.node,
+    Bus.node,
+    Database.node,
+    FileAccess.node,
+    FSUtil.node,
+    llmClient,
+    Location.node,
+    Model.node,
+    Permission.node,
+    SessionModelRequest.node,
+    SessionRunnerModel.node,
+  ],
 })
 
 /**
@@ -1141,26 +1384,28 @@ export const estimatePrompt = (context: SessionContext.Loaded): Estimate => {
 }
 
 /**
- * The largest request the model takes while leaving room for its reply: `RESERVE_SHARE` of the window, or
- * `RESERVE_MIN` when that is more. A summary request that must be shrunk is aimed at the same size. A window too small
- * to give up `RESERVE_MIN` keeps `RESERVE_SHARE`.
+ * The prompt size at which automatic compaction starts, and the size a summary request aims for: `thresholds().trigger`,
+ * or the window less a configured `buffer`. With no window listed it is infinite: only a provider rejection or the
+ * user compacts then.
  */
 const calculateCeiling = (limit: SessionContext.Loaded["model"]["limit"], buffer: Settings["buffer"]) => {
-  // With no window at all, only a provider rejection can limit the request.
   const window = inputWindow(limit)
   if (window <= 0) return Number.POSITIVE_INFINITY
   const tokens = typeof buffer === "string" ? Math.round((window * Number.parseFloat(buffer)) / 100) : buffer
   // A buffer that leaves no room, such as one set for a larger model, is ignored.
-  if (tokens !== undefined && tokens < window) return window - tokens
-  return window - Math.max(Math.floor(window * RESERVE_SHARE), window >= 2 * RESERVE_MIN ? RESERVE_MIN : 0)
+  if (tokens !== undefined && tokens > 0 && tokens < window) return window - tokens
+  return thresholds(window).trigger
 }
+
+/** The input window, or `UNKNOWN_WINDOW` when the provider lists none. */
+const windowOf = (limit: SessionContext.Loaded["model"]["limit"]) => inputWindow(limit) || UNKNOWN_WINDOW
 
 /**
  * The largest summary request that leaves `RESERVE_MIN` of the window for the summary, or less when the request
  * cannot generate that much. Zero for an unknown window.
  */
 const summaryRoom = (limit: SessionContext.Loaded["model"]["limit"], output = RESERVE_MIN) =>
-  Math.max(0, inputWindow(limit) - Math.min(RESERVE_MIN, output))
+  Math.max(0, windowOf(limit) - Math.min(RESERVE_MIN, output))
 
 /**
  * The largest prompt the model takes, or 0 when unknown. Unknown limits are reported as 0, and an unknown input limit
@@ -1256,4 +1501,74 @@ const estimateMedia = (mime: string) => {
   if (type.startsWith("image/")) return IMAGE_TOKEN_ESTIMATE
   if (type === "application/pdf") return PDF_TOKEN_ESTIMATE
   return 0
+}
+
+/** Tool outputs never cleared: they hold instructions or state the model must keep. */
+const KEPT_TOOLS = new Set(["skill", "todowrite", "question"])
+
+/** The tokens of a tool output that may be cleared; 0 for one that is kept or too small to matter. */
+const clearableTokens = (part: SessionMessage.AssistantTool) => {
+  if (KEPT_TOOLS.has(part.name)) return 0
+  if (part.state.status !== "completed" && part.state.status !== "error") return 0
+  if (!part.state.content) return 0
+  const tokens = Token.estimate(SessionRecentText.serializeToolContent(part.state.content))
+  return tokens > 50 ? tokens : 0
+}
+
+/**
+ * The tool calls whose outputs to clear next, oldest first, one output at a time, until the outputs left take at most
+ * `protect` tokens; undefined when that frees less than `reclaim`. Outputs from the latest assistant message or the
+ * latest measured response on are never cleared: the model has not seen them yet, and clearing them would make it call
+ * the same tools again.
+ */
+const nextCut = (
+  messages: ReadonlyArray<SessionMessage.Info>,
+  model: SessionContext.Loaded["model"]["ref"],
+  limits: ReturnType<typeof thresholds>,
+  cleared: ReadonlySet<string>,
+) => {
+  const latest = messages.findLastIndex((message) => message.type === "assistant")
+  const measured = messages.findLastIndex((message) => hasMeasuredPrompt(message, model))
+  const boundary = Math.min(...[latest, measured].filter((index) => index >= 0))
+  const outputs = messages.flatMap((message, index) =>
+    message.type === "assistant"
+      ? message.content.flatMap((part) =>
+          part.type === "tool" && !cleared.has(part.id) && clearableTokens(part) > 0
+            ? [{ id: part.id, index, tokens: clearableTokens(part) }]
+            : [],
+        )
+      : [],
+  )
+  const ids: string[] = []
+  let left = outputs.reduce((sum, output) => sum + output.tokens, 0)
+  for (const output of outputs) {
+    if (left <= limits.protect || output.index >= boundary) break
+    ids.push(output.id)
+    left -= output.tokens
+  }
+  const freed = outputs.reduce((sum, output) => (ids.includes(output.id) ? sum + output.tokens : sum), 0)
+  return ids.length > 0 && freed >= limits.reclaim ? { ids, freed } : undefined
+}
+
+/** Items in order while each fits `each` and all fit `budget`; the rest are named only. */
+const fitText = (items: ReadonlyArray<{ label: string; text: string }>, each: number, budget: number) =>
+  items.reduce<{ shown: Array<{ label: string; text: string }>; skipped: string[]; used: number }>(
+    (result, item) => {
+      const tokens = Token.estimate(item.text)
+      if (tokens > each || result.used + tokens > budget) return { ...result, skipped: [...result.skipped, item.label] }
+      return { ...result, shown: [...result.shown, item], used: result.used + tokens }
+    },
+    { shown: [], skipped: [], used: 0 },
+  )
+
+/** `text`, the start of a file of `size` bytes, cut to `max` bytes, with a note when the file is longer. */
+const cutBytes = (text: string, max: number, size: number) => {
+  const bytes = new TextEncoder().encode(text)
+  const kept = bytes.length > max ? new TextDecoder().decode(bytes.slice(0, max)).replace(/\uFFFD$/, "") : text
+  return size > Math.min(max, bytes.length) ? `${kept}\n[cut at ${Math.min(max, bytes.length)} of ${size} bytes; read the file for the rest]` : kept
+}
+
+const clipTokens = (text: string, tokens: number, file: string) => {
+  const max = tokens * 4
+  return text.length <= max ? text : `${text.slice(0, max)}\n[cut; the rest is in ${file}]`
 }

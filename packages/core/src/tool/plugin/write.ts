@@ -12,7 +12,11 @@ import { Effect, Schema } from "effect"
 import { Config } from "../../config.js"
 import { ConfigEntryObserver } from "../../config/plugin/entry-observer.js"
 import { FileWrite } from "../../file-write.js"
+import { FileMutation } from "../../file-mutation.js"
+import { Bom } from "@opencode/util/bom"
+import { fileDiff } from "./file-diff.js"
 import { Flag } from "../../flag.js"
+import { ReadTracker } from "../read-tracker.js"
 
 export const name = "write"
 
@@ -59,11 +63,23 @@ export const Plugin = {
           input: Input,
           output: Output,
           execute: (input, context) =>
-            fileWrite.write(input, context).pipe(
-              Effect.map((written) => ({
-                output: `${written.existed ? "Wrote" : "Created"} file successfully: ${written.resource}`,
-              })),
-              Effect.mapError((error) => new ToolFailure({ message: `Unable to write ${input.path}`, error })),
+            Effect.gen(function* () {
+              const target = yield* fileWrite.target(input.path, context)
+              const unread = yield* ReadTracker.check(context.sessionID, target, input.path, "overwrite")
+              if (unread) return yield* new ToolFailure({ message: unread })
+              const current = yield* FileMutation.readOptionalText(target.environment.files, target.absolute)
+              yield* fileWrite.authorize(
+                target,
+                context,
+                fileDiff(target.resource, current?.text ?? "", Bom.split(input.content).text, current ? "modified" : "added"),
+              )
+              const written = yield* fileWrite.commit(target, input.content)
+              yield* ReadTracker.record(context.sessionID, target)
+              return { output: `${written.existed ? "Wrote" : "Created"} file successfully: ${written.resource}` }
+            }).pipe(
+              Effect.mapError((error) =>
+                error instanceof ToolFailure ? error : new ToolFailure({ message: `Unable to write ${input.path}`, error }),
+              ),
             ),
         }),
       )

@@ -305,6 +305,8 @@ function toLLMMessage(message: SessionMessage.Info, model: Model.Ref, providerMe
             `<summary>\n${message.summary}\n</summary>`,
             ...(kept ? ["", `<recent-context>\n${kept}\n</recent-context>`] : []),
             "</conversation-checkpoint>",
+            // Notes, recent files and skills re-read when the compaction finished (see `SessionCompaction`).
+            ...(typeof message.metadata?.reload === "string" ? ["", message.metadata.reload] : []),
           ].join("\n"),
         }),
       ]

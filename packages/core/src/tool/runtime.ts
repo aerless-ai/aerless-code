@@ -77,7 +77,9 @@ const decodeInput = (tool: Pick<Tool.Info, "name" | "options">, schema: Tool.Val
   Effect.gen(function* () {
     const result = yield* validateInput(schema, value)
     if (result.issues)
-      return yield* new Tool.Error({ message: formatInputIssues(effectiveName(tool), result.issues, value) })
+      return yield* new Tool.Error({
+        message: formatInputIssues(effectiveName(tool), result.issues, value, inputExample(schema, value)),
+      })
     return result.value
   })
 
@@ -98,7 +100,12 @@ const validateInput = (
   })
 }
 
-const formatInputIssues = (tool: string, issues: ReadonlyArray<StandardSchemaV1.Issue>, value: unknown) => {
+const formatInputIssues = (
+  tool: string,
+  issues: ReadonlyArray<StandardSchemaV1.Issue>,
+  value: unknown,
+  example: string | undefined,
+) => {
   const details = issues.slice(0, 5).map((issue) => {
     const path =
       issue.path?.reduce<string>((path, segment) => {
@@ -109,7 +116,35 @@ const formatInputIssues = (tool: string, issues: ReadonlyArray<StandardSchemaV1.
     return `- ${path}: ${issue.message}`
   })
   if (issues.length > 5) details.push(`- ...and ${issues.length - 5} more ${issues.length === 6 ? "issue" : "issues"}`)
-  return `Invalid arguments for tool "${tool}":\n${details.join("\n")}\n\nArguments provided:\n${JSON.stringify(value, null, 2)}\n\nUpdate the arguments and call the tool again.`
+  // Long arguments, such as a whole file for write, would only crowd the context.
+  const provided = JSON.stringify(value, null, 2) ?? String(value)
+  return `Invalid arguments for tool "${tool}":\n${details.join("\n")}\n\n${example ? `A correct call looks like: ${example}\n\n` : ""}Arguments provided:\n${provided.length > PROVIDED_LIMIT ? `${provided.slice(0, PROVIDED_LIMIT)}… (cut)` : provided}\n\nUpdate the arguments and call the tool again.`
+}
+
+const PROVIDED_LIMIT = 2_000
+
+/**
+ * When a required field is missing (or the input is not an object), a minimal input with the required fields and
+ * placeholder values, as one line of JSON.
+ */
+const inputExample = (schema: Tool.ValueSchema<any>, value: unknown) => {
+  const json = Result.try(() => inputJsonSchema(schema)).pipe(Result.getOrUndefined)
+  if (!json || json.type !== "object" || !isRecord(json.properties)) return undefined
+  const properties = json.properties
+  const required = Array.isArray(json.required) ? json.required.filter((key) => typeof key === "string") : []
+  if (required.length === 0) return undefined
+  if (isRecord(value) && required.every((key) => key in value)) return undefined
+  const placeholder = (property: unknown) => {
+    if (!isRecord(property)) return "..."
+    if (Array.isArray(property.enum) && property.enum.length > 0) return property.enum[0]
+    const type = Array.isArray(property.type) ? property.type.find((item) => item !== "null") : property.type
+    if (type === "number" || type === "integer") return 1
+    if (type === "boolean") return false
+    if (type === "array") return []
+    if (type === "object") return {}
+    return "..."
+  }
+  return JSON.stringify(Object.fromEntries(required.map((key) => [key, placeholder(properties[key])])))
 }
 
 const jsonSchema = (schema: JsonSchema.JsonSchema) => {

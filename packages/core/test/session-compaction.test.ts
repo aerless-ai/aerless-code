@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import {
   AIError,
   InvalidRequestError,
@@ -82,7 +82,7 @@ const client = Layer.mock(LLMClient.Service)({
       Stream.drain,
       Stream.concat(
         Stream.make(
-          LLMEvent.textDelta({ id: "summary", text: "## Objective\n- manual summary" }),
+          LLMEvent.textDelta({ id: "summary", text: "## Goal\n- manual summary" }),
           LLMEvent.stepFinish({
             index: 0,
             reason: { normalized: "stop" },
@@ -128,16 +128,6 @@ const it = testEffect(
   ),
 )
 
-test("compaction prompt preserves detailed work state and relevant files", () => {
-  const prompt = SessionCompaction.buildPrompt(false)
-
-  expect(prompt).toContain("## Work State")
-  expect(prompt).toContain("### Completed")
-  expect(prompt).toContain("### Active")
-  expect(prompt).toContain("### Blocked")
-  expect(prompt).toContain("## Relevant Files")
-})
-
 it.effect("compaction describes tool media without embedding base64", () =>
   Effect.gen(function* () {
     const base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB"
@@ -181,7 +171,7 @@ it.effect("summaries written before kept-message references keep their stored re
     const legacy = {
       status: "completed" as const,
       reason: "auto" as const,
-      summary: "## Objective\n- legacy",
+      summary: "## Goal\n- legacy",
       recent: "[User]: Kept question as flattened then",
       time: { created: 0 },
     }
@@ -241,7 +231,7 @@ it.effect("ignores non-message keepID strings when loading history or forking", 
       type: "compaction",
       status: "completed",
       reason: "manual",
-      summary: "## Objective\n- plugin summary",
+      summary: "## Goal\n- plugin summary",
       metadata: { keepID: "not-a-msg-id" },
       time: { created: DateTime.makeUnsafe(0) },
     })
@@ -357,32 +347,51 @@ const textUser = (text: string) =>
     time: { created: DateTime.makeUnsafe(0) },
   })
 
-test("compaction prompt requires the checkpoint headings in order", () => {
+test("compaction prompt asks for the user's messages first, then the checkpoint headings in order", () => {
   const prompt = SessionCompaction.buildPrompt(false)
-  expect(prompt.match(/^#{2,3} .+$/gm)).toEqual([
-    "## Objective",
-    "## Requirements",
+  expect(prompt.match(/^## [^(\n]+/gm)?.map((line) => line.trim())).toEqual([
+    "## User messages",
+    "## Goal",
+    "## User instructions and preferences",
     "## Decisions",
-    "## Work State",
-    "### Completed",
-    "### Active",
-    "### Blocked",
-    "## Next Move",
-    "## Relevant Files",
-    "## Important Context",
+    "## Files",
+    "## Errors and fixes",
+    "## Done",
+    "## In progress",
+    "## Open tasks",
+    "## Next step",
   ])
+  expect(prompt).toContain("word for word")
 })
 
 test("compaction update prompt rewrites legacy checkpoints only when asked", () => {
-  const rewrite = "The existing checkpoint was written with an earlier format"
+  const rewrite = "uses older headings"
   expect(SessionCompaction.buildPrompt(true, true)).toContain(rewrite)
   expect(SessionCompaction.buildPrompt(true)).not.toContain(rewrite)
   expect(SessionCompaction.buildPrompt(false, true)).not.toContain(rewrite)
 })
 
-test("compaction prompts prohibit task execution", () => {
-  for (const update of [false, true])
-    expect(SessionCompaction.buildPrompt(update)).toContain("Do not continue the task or call tools")
+test("compaction prompts prohibit tool calls", () => {
+  for (const update of [false, true]) expect(SessionCompaction.buildPrompt(update)).toContain("Do not call tools")
+})
+
+test("compaction thresholds scale with the window", () => {
+  const at = (window: number) => {
+    const limits = SessionCompaction.thresholds(window)
+    return { trigger: limits.trigger, clear: limits.clear, keep: limits.keep, lead: limits.lead }
+  }
+  expect(at(32_768)).toEqual({ trigger: 27_852, clear: 19_660, keep: 3_932, lead: 8_192 })
+  expect(at(128_000)).toEqual({ trigger: 108_800, clear: 76_800, keep: 15_000, lead: 32_000 })
+  expect(at(262_144)).toEqual({ trigger: 180_000, clear: 135_000, keep: 15_000, lead: 60_000 })
+  expect(at(1_000_000)).toEqual({ trigger: 400_000, clear: 300_000, keep: 15_000, lead: 60_000 })
+  // A window the provider does not list is taken as 128k.
+  expect(at(0)).toEqual(at(128_000))
+  // Every window leaves room for the summary and its reply.
+  for (const window of [32_768, 128_000, 262_144, 1_000_000]) {
+    const limits = SessionCompaction.thresholds(window)
+    expect(window - limits.trigger).toBeGreaterThanOrEqual(limits.summary + 2_000)
+    expect(limits.clear).toBeLessThan(limits.trigger)
+  }
 })
 
 it.effect("auto compaction estimates current content against the buffered prompt ceiling", () =>
@@ -425,40 +434,43 @@ it.effect("auto compaction estimates current content against the buffered prompt
         .compact({ reason: "auto", context, estimate })
         .pipe(Effect.map((outcome) => outcome.status !== "skipped"))
 
-    // 85% of the input limit, which takes precedence over the context window.
+    // The input limit takes precedence over the context window; a 272k window compacts at 180k.
     const inputLimited = { context: 400_000, input: 272_000, output: 128_000 }
-    expect(yield* due(input(231_199, inputLimited))).toBe(false)
-    expect(yield* due(input(231_200, inputLimited))).toBe(true)
+    expect(yield* due(input(179_999, inputLimited))).toBe(false)
+    expect(yield* due(input(180_000, inputLimited))).toBe(true)
     const native = (tokens: number, limit: { context: number; input?: number; output: number } = inputLimited) => {
       const selected = input(tokens, limit)
       return { ...selected, model: { ...selected.model, compaction: { type: "native" as const } } }
     }
-    expect(yield* due(native(231_199))).toBe(false)
-    expect(yield* due(native(231_200))).toBe(true)
+    expect(yield* due(native(179_999))).toBe(false)
+    expect(yield* due(native(180_000))).toBe(true)
+    // An unknown window never compacts automatically; a listed input limit alone is enough to.
     expect(yield* due(native(1_000_000, { context: 0, input: undefined, output: 0 }))).toBe(false)
+    expect(yield* due(input(1_000_000, { context: 0, input: undefined, output: 0 }))).toBe(false)
+    expect(yield* due(input(180_000, { context: 0, input: 272_000, output: 0 }))).toBe(true)
 
     // An input limit above the context window, as some catalogs and config overrides report, cannot be used in full.
     const overstated = { context: 128_000, input: 272_000, output: 128_000 }
     expect(yield* due(input(108_799, overstated))).toBe(false)
     expect(yield* due(input(108_800, overstated))).toBe(true)
-    expect(yield* due(input(200_000, { context: 0, input: 272_000, output: 0 }))).toBe(false)
+    expect(yield* due(input(179_999, { context: 0, input: 272_000, output: 0 }))).toBe(false)
 
-    // The summary's 16k output limit is more than 15% of a 100k window, so it sets the ceiling.
+    // 85% of a 100k window.
     const contextLimited = { context: 100_000, output: 10_000 }
-    expect(yield* due(input(83_999, contextLimited))).toBe(false)
-    expect(yield* due(input(84_000, contextLimited))).toBe(true)
+    expect(yield* due(input(84_999, contextLimited))).toBe(false)
+    expect(yield* due(input(85_000, contextLimited))).toBe(true)
 
     // The reply limit does not lower the ceiling.
     const outputLimited = { context: 100_000, output: 30_000 }
-    expect(yield* due(input(83_999, outputLimited))).toBe(false)
-    expect(yield* due(input(84_000, outputLimited))).toBe(true)
+    expect(yield* due(input(84_999, outputLimited))).toBe(false)
+    expect(yield* due(input(85_000, outputLimited))).toBe(true)
 
     // A buffer that leaves the model no room, such as one set for a larger model, falls back to the default reserve.
     yield* Effect.scoped(
       Effect.gen(function* () {
         yield* compaction.transform((editor) => editor.configure({ buffer: 100_000 }))
         expect(yield* due(input(60_000, contextLimited))).toBe(false)
-        expect(yield* due(input(84_000, contextLimited))).toBe(true)
+        expect(yield* due(input(85_000, contextLimited))).toBe(true)
       }),
     )
 
@@ -484,7 +496,7 @@ it.effect("auto compaction estimates current content against the buffered prompt
     expect(yield* due(grown)).toBe(true)
     // A step estimates its prompt once and passes it; compaction decides on that instead of estimating again.
     expect(yield* due(grown, { measured: 0, estimated: 0 })).toBe(false)
-    expect(yield* due(input(1_000, contextLimited), { measured: 84_000, estimated: 0 })).toBe(true)
+    expect(yield* due(input(1_000, contextLimited), { measured: 85_000, estimated: 0 })).toBe(true)
 
     const interrupted = { ...assistant, id: SessionMessage.ID.create(), tokens: undefined }
     expect(SessionCompaction.estimateContext({ ...grown, messages: [...grown.messages, interrupted] })).toBe(90_001)
@@ -677,7 +689,7 @@ it.effect("manual compaction summarizes short context instead of no-op", () =>
     yield* hooks.register("session", "compaction", (event) =>
       Effect.sync(() => {
         hooked = event.messages.length
-        expect(JSON.stringify(event.messages)).not.toContain("Summarize only what")
+        expect(JSON.stringify(event.messages)).not.toContain("Do not call tools")
       }),
     )
     const messages = [
@@ -708,7 +720,7 @@ it.effect("manual compaction summarizes short context instead of no-op", () =>
       status: "completed",
     })
     expect(Array.from(yield* Fiber.join(delta)).map((event) => event.data.text)).toEqual([
-      "## Objective\n- manual summary",
+      "## Goal\n- manual summary",
     ])
 
     expect(requests).toHaveLength(1)
@@ -729,14 +741,14 @@ it.effect("manual compaction summarizes short context instead of no-op", () =>
     expect(JSON.stringify(requests[0]?.messages)).toContain("Use Effect services and generators.")
     expect(JSON.stringify(requests[0]?.messages)).toContain("User shell pwd completed: /project")
     expect(requests[0]?.messages).toHaveLength(hooked + 1)
-    expect(JSON.stringify(requests[0]?.messages.at(-1))).toContain("Summarize only what")
+    expect(JSON.stringify(requests[0]?.messages.at(-1))).toContain("Do not call tools")
     expect(JSON.stringify(requests[0]?.messages)).not.toContain("display-only-output")
     // The compaction message carries its own request usage so clients can show what compacting cost.
     expect(yield* store.context(sessionID)).toMatchObject([
       {
         type: "compaction",
         reason: "manual",
-        summary: "## Objective\n- manual summary",
+        summary: "## Goal\n- manual summary",
         cost: 0.0000233,
         tokens: { input: 10, output: 4, reasoning: 2, cache: { read: 3, write: 2 } },
       },
@@ -771,7 +783,7 @@ it.effect("summary updates include the retained tail in compaction hooks and the
         type: "compaction",
         status: "completed",
         reason: "auto",
-        summary: "## Objective\n- Previous objective",
+        summary: "## Goal\n- Previous objective",
         metadata: { recent: "[User]: Previous exact request" },
         time: { created: DateTime.makeUnsafe(0) },
       }),
@@ -796,7 +808,7 @@ it.effect("summary updates include the retained tail in compaction hooks and the
     // Hooks read the checkpoint's stored metadata; the model request does not carry it.
     expect(expected[0]?.metadata).toEqual({ recent: "[User]: Previous exact request" })
     expect(requests[0].messages.slice(0, -1)).toEqual(expected.map((message) => Message.make({ ...message })))
-    expect(requests[0].messages.at(-1)?.content).toEqual([{ type: "text", text: SessionCompaction.buildPrompt(true) }])
+    expect(requests[0].messages.at(-1)?.content).toEqual([{ type: "text", text: SessionCompaction.buildPrompt(true, false, resolved.limit.context) }])
     const store = yield* SessionStore.Service
     expect(yield* store.context(session.id)).toMatchObject([
       { type: "compaction", metadata: { keepID: messages[1].id } },
@@ -852,7 +864,7 @@ it.effect(
       expect(requests).toHaveLength(1)
       expect(requests[0].messages).toHaveLength(2)
       expect(requests[0].messages[0].content).toEqual([{ type: "text", text: messages[0].text }])
-      expect(requests[0].messages[1].content).toEqual([{ type: "text", text: SessionCompaction.buildPrompt(false) }])
+      expect(requests[0].messages[1].content).toEqual([{ type: "text", text: SessionCompaction.buildPrompt(false, false, resolved.limit.context) }])
     }),
 )
 
@@ -991,7 +1003,7 @@ it.effect("compaction hooks can supply the summary instead of the model", () =>
         expect(event.sessionID).toBe(sessionID)
         expect(event.agent).toBe(Agent.defaultID)
         expect(JSON.stringify(event.messages)).toContain("Hooked compaction should see this conversation.")
-        event.result = { summary: "## Objective\n- hooked summary" }
+        event.result = { summary: "## Goal\n- hooked summary" }
       }),
     )
 
@@ -1002,7 +1014,7 @@ it.effect("compaction hooks can supply the summary instead of the model", () =>
     expect(contexts).toBe(0)
     expect(requests).toEqual([])
     expect(yield* store.context(sessionID)).toMatchObject([
-      { type: "compaction", reason: "manual", summary: "## Objective\n- hooked summary" },
+      { type: "compaction", reason: "manual", summary: "## Goal\n- hooked summary" },
     ])
     expect(
       yield* db
@@ -1152,7 +1164,7 @@ for (const background of [false, true]) {
       expect(requests[0]).toMatchObject({
         system: normal.request.system,
         tools: normal.request.tools,
-        messages: [...normal.request.messages, Message.user(SessionCompaction.buildPrompt(false))],
+        messages: [...normal.request.messages, Message.user(SessionCompaction.buildPrompt(false, false, resolved.limit.context))],
         maxTokens: summaryBuffer,
       })
     }),
@@ -1270,7 +1282,7 @@ it.effect("summary measured recovery reuses usage only for the matching agent", 
       tools: fixture.context.tools.definitions,
       messages: [
         ...toLLMMessages(fixture.context.messages, resolved.ref),
-        Message.user(SessionCompaction.buildPrompt(false)),
+        Message.user(SessionCompaction.buildPrompt(false, false, resolved.limit.context)),
       ],
       maxTokens: summaryBuffer,
     })
@@ -1318,7 +1330,7 @@ it.effect("automatic compaction swaps in the background summary without another 
       {
         type: "compaction",
         reason: "auto",
-        summary: "## Objective\n- manual summary",
+        summary: "## Goal\n- manual summary",
         metadata: {
           keepID: history.anchor.id,
           recent: "[Assistant]: Second answer\n\n[User]: Third question\n\n[Assistant]: Third answer",
@@ -1554,59 +1566,6 @@ it.effect("a background summary keeps a tail longer than twice keep while it sta
   }),
 )
 
-it.effect("a background summary starts a fixed lead before the threshold, not at a share of it", () =>
-  Effect.gen(function* () {
-    requests = []
-    const compaction = yield* SessionCompaction.Service
-    const session = yield* insertSession(Session.ID.make("ses_precompute_lead"))
-    // A 1M window compacts at 850k, so a background summary starts 60k before that, at 790k.
-    const large = (messages: readonly SessionMessage.Info[]) => ({
-      ...loaded(session, messages),
-      model: { ...resolved, limit: { context: 1_000_000, output: 128_000 } },
-    })
-    const early = [textUser("First question"), measured("First answer", 100_000), textUser("Second question")]
-    const before = [...early, measured("Second answer", 760_000)]
-    const within = [...before, textUser("Third question"), measured("Third answer", 800_000)]
-    const due = [...within, textUser("Fourth question"), measured("Fourth answer", 860_000)]
-
-    // 760k is past 85% of the threshold, but still more than the lead away from it.
-    yield* compaction.precompute(Effect.succeed(large(before)))
-    yield* compaction.precompute(Effect.succeed(large(within)))
-    expect(yield* compaction.compact({ reason: "auto", context: large(due) })).toEqual({ status: "completed" })
-
-    expect(requests).toHaveLength(1)
-    const summarized = JSON.stringify(requests[0].messages)
-    expect(summarized).toContain("Third question")
-    expect(summarized).not.toContain("Third answer")
-  }),
-)
-
-it.effect("a background summary starts on a window whose threshold is under 64k", () =>
-  Effect.gen(function* () {
-    requests = []
-    const compaction = yield* SessionCompaction.Service
-    const session = yield* insertSession(Session.ID.make("ses_precompute_small"))
-    // A 64k window compacts at 48k. The first response measured 20k, so half that room, 14k, sets the start at 34k.
-    const small = (messages: readonly SessionMessage.Info[]) => ({
-      ...loaded(session, messages),
-      model: { ...resolved, limit: { context: 64_000, output: 16_000 } },
-    })
-    const early = [textUser("First question"), measured("First answer", 20_000), textUser("Second question")]
-    const before = [...early, measured("Second answer", 30_000)]
-    const within = [...before, textUser("Third question"), measured("Third answer", 40_000)]
-    const due = [...within, textUser("Fourth question"), measured("Fourth answer", 50_000)]
-
-    yield* compaction.precompute(Effect.succeed(small(before)))
-    yield* compaction.precompute(Effect.succeed(small(within)))
-    expect(yield* compaction.compact({ reason: "auto", context: small(due) })).toEqual({ status: "completed" })
-
-    expect(requests).toHaveLength(1)
-    const summarized = JSON.stringify(requests[0].messages)
-    expect(summarized).toContain("Third question")
-    expect(summarized).not.toContain("Third answer")
-  }),
-)
-
 it.effect("a background summary waits for a response whose prompt is still cached", () =>
   Effect.gen(function* () {
     const compaction = yield* SessionCompaction.Service
@@ -1642,3 +1601,135 @@ it.effect("a background summary waits for a response whose prompt is still cache
     expect(yield* summarizedAfterBreak("ses_precompute_hour", "1h")).not.toContain("Third question")
   }),
 )
+
+test("compaction prompt keeps the latest user messages word for word within a quarter of the window", () => {
+  const prompt = SessionCompaction.buildPrompt(false, false, 32_000)
+  expect(prompt).toContain("the latest 8 the user sent word for word")
+  expect(prompt).toContain("each older one summarised in one line")
+  expect(prompt).toContain("under about 8000 tokens")
+  expect(prompt).not.toContain("every message the user sent")
+  expect(SessionCompaction.buildPrompt(true)).not.toContain("Carry every earlier user message forward")
+})
+
+describe("clearToolOutputs", () => {
+  const window32k = SessionRunnerModel.resolved(model, {
+    capabilities: { tools: true, input: ["text"], output: ["text"] },
+    cost,
+    limit: { context: 32_768, output: 4_096 },
+  })
+  const toolPart = (id: string, tokens: number) => ({
+    type: "tool",
+    id,
+    name: "read",
+    state: { status: "completed", input: { path: `${id}.ts` }, content: [{ type: "text", text: "x".repeat(tokens * 4) }] },
+    time: { created: 0 },
+  })
+  /** One step of the model: the calls it made, with their outputs, measured at `input` prompt tokens. */
+  const step = (parts: ReadonlyArray<ReturnType<typeof toolPart>>, input: number) =>
+    Schema.decodeUnknownSync(SessionMessage.Assistant)({
+      id: SessionMessage.ID.create(),
+      type: "assistant",
+      agent: Agent.defaultID,
+      model: { id: "summary-model", providerID: "test" },
+      content: parts,
+      tokens: { input, output: 10, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: 0, completed: 0 },
+    })
+  const outputs = (context: SessionContext.Loaded) =>
+    Object.fromEntries(
+      context.messages.flatMap((message) =>
+        message.type === "assistant"
+          ? message.content.flatMap((part) =>
+              part.type === "tool" && part.state.status === "completed"
+                ? [[part.id, SessionRecentText.serializeToolContent(part.state.content).startsWith("[read output cleared")]]
+                : [],
+            )
+          : [],
+      ),
+    )
+  const clear = (id: string, messages: readonly SessionMessage.Info[]) =>
+    Effect.gen(function* () {
+      const compaction = yield* SessionCompaction.Service
+      const session = yield* insertSession(Session.ID.make(id))
+      const context = { ...loaded(session, messages), model: window32k }
+      return compaction.clearToolOutputs(context, SessionCompaction.estimatePrompt(context))
+    })
+
+  it.effect("keeps the output of one 50KB read in a 32k window", () =>
+    Effect.gen(function* () {
+      const messages = [textUser("Read the big file"), step([toolPart("big", 12_500)], 1_000)]
+      const result = yield* clear("ses_clear_one_big", messages)
+      expect(outputs(result.context)).toEqual({ big: false })
+      expect(result.context.messages).toEqual(messages)
+    }),
+  )
+
+  it.effect("keeps every output of the latest parallel reads", () =>
+    Effect.gen(function* () {
+      const messages = [
+        textUser("Read three files"),
+        step([toolPart("one", 9_000), toolPart("two", 9_000), toolPart("three", 9_000)], 1_000),
+      ]
+      const result = yield* clear("ses_clear_parallel", messages)
+      expect(outputs(result.context)).toEqual({ one: false, two: false, three: false })
+    }),
+  )
+
+  it.effect("clears older outputs one by one, oldest first, and stops once the rest fit", () =>
+    Effect.gen(function* () {
+      // 16k tokens of outputs against 8k protected: the two oldest go, the newest two stay, even within one message.
+      const messages = [
+        textUser("Read them all"),
+        step([toolPart("p1", 4_000)], 2_000),
+        step([toolPart("p2", 4_000), toolPart("p3", 4_000)], 6_000),
+        step([toolPart("p4", 4_000)], 20_000),
+      ]
+      const result = yield* clear("ses_clear_oldest", messages)
+      expect(outputs(result.context)).toEqual({ p1: true, p2: true, p3: false, p4: false })
+      expect(result.estimate.measured).toBe(20_010 - 8_000)
+      // The stub names no file that may not exist yet.
+      const stub = JSON.stringify(result.context.messages[1])
+      expect(stub).toContain("call it again if you still need it")
+      expect(stub).not.toContain("transcript")
+    }),
+  )
+
+  it.effect("never clears what the model just asked for, so it has no reason to call it again", () =>
+    Effect.gen(function* () {
+      const compaction = yield* SessionCompaction.Service
+      const session = yield* insertSession(Session.ID.make("ses_clear_loop"))
+      const messages: SessionMessage.Info[] = [textUser("Read the big file")]
+      // The same 50KB read, step after step, as a model would if it never saw the result.
+      for (let index = 0; index < 6; index++) {
+        messages.push(step([toolPart(`read_${index}`, 12_500)], 1_000 + index * 12_500))
+        const context = { ...loaded(session, messages), model: window32k }
+        const result = compaction.clearToolOutputs(context, SessionCompaction.estimatePrompt(context))
+        const seen = outputs(result.context)
+        expect(seen[`read_${index}`]).toBe(false)
+        // Every older copy is cleared, so the prompt stops growing.
+        expect(Object.values(seen).filter((cleared) => !cleared)).toHaveLength(1)
+      }
+    }),
+  )
+
+  it.effect("clears nothing when the model lists no window", () =>
+    Effect.gen(function* () {
+      const compaction = yield* SessionCompaction.Service
+      const session = yield* insertSession(Session.ID.make("ses_clear_unknown"))
+      const messages = [
+        textUser("Read"),
+        step([toolPart("a", 50_000)], 1_000),
+        step([toolPart("b", 50_000)], 300_000),
+      ]
+      const context = {
+        ...loaded(session, messages),
+        model: SessionRunnerModel.resolved(model, {
+          capabilities: { tools: true, input: ["text"], output: ["text"] },
+          cost,
+          limit: { context: 0, output: 0 },
+        }),
+      }
+      expect(compaction.clearToolOutputs(context, SessionCompaction.estimatePrompt(context)).context).toBe(context)
+    }),
+  )
+})

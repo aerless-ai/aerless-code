@@ -381,7 +381,7 @@ it.live("compaction hooks supply the summary instead of provider compaction", ()
     yield* fixture.hooks.register("session", "compaction", (event) =>
       Effect.sync(() => {
         event.result = {
-          summary: "## Objective\n- hooked summary",
+          summary: "## Goal\n- hooked summary",
           native: { responseId: "plugin" },
           metadata: { plugin: "custom" },
           tokens: { input: 10, output: 5, reasoning: 0, cache: { read: 0, write: 0 } },
@@ -393,7 +393,7 @@ it.live("compaction hooks supply the summary instead of provider compaction", ()
     expect((yield* fixture.load).messages.at(-1)).toMatchObject({
       type: "compaction",
       status: "completed",
-      summary: "## Objective\n- hooked summary",
+      summary: "## Goal\n- hooked summary",
       native: { responseId: "plugin" },
       metadata: { plugin: "custom" },
       tokens: { input: 10, output: 5 },

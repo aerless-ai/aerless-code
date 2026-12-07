@@ -52,6 +52,10 @@ const SPAN_COMMAND_LIMIT = 200
 const STOP_GRACE = Duration.seconds(3)
 // Bounds the reads a result needs when the daemon did not report the line count, so stopping a call stays quick.
 const COUNT_NEWLINES_LIMIT = 16 * 1024 * 1024
+// Shown before the tail of a long output.
+const HEAD_LINES = 40
+const HEAD_BYTES = 8 * 1024
+const HEAD_LINE_CHARS = 500
 const LINE_START_SCAN_LIMIT = 1024 * 1024
 
 type Info = Shell.Info
@@ -942,12 +946,35 @@ const layer = () =>
           }
           if (start > 0 || lines.length > maxLines) {
             // A window that starts mid-line drops that partial line so the line numbers stay exact.
-            const kept = lines.slice(-Math.min(maxLines, lines.length - (partial ? 1 : 0)))
+            const tailLines = lines.slice(-Math.min(maxLines, lines.length - (partial ? 1 : 0)))
+            if (total === undefined)
+              return {
+                output: `${tailLines.join("\n")}\n\n[showing the last ${tailLines.length} lines; ${suffix}${stoppedEarly}`,
+                truncated: true,
+                ...killed,
+              }
+            // The first lines too, where commands usually say what they are doing; the tail gives up their room.
+            const headText = TextBoundary.utf8Tail(
+              yield* readRange(info.file, 0, Math.min(HEAD_BYTES, size)),
+              Math.min(HEAD_BYTES, size),
+            )
+            const head = headText
+              .split("\n")
+              .slice(0, -1)
+              .slice(0, Math.min(HEAD_LINES, Math.floor(maxLines / 10)))
+              .map((line) => (line.length > HEAD_LINE_CHARS ? `${line.slice(0, HEAD_LINE_CHARS)}…` : line))
+            const kept = tailLines.slice(Math.min(head.length, tailLines.length - 1))
+            const first = total - kept.length + 1
+            const shownHead = head.slice(0, Math.max(0, first - 1))
+            if (shownHead.length === 0)
+              return {
+                output: `${kept.join("\n")}\n\n[showing lines ${first}-${total} of ${total}; ${suffix}${stoppedEarly}`,
+                truncated: true,
+                ...killed,
+              }
+            const omitted = first - 1 - shownHead.length
             return {
-              output:
-                total === undefined
-                  ? `${kept.join("\n")}\n\n[showing the last ${kept.length} lines; ${suffix}${stoppedEarly}`
-                  : `${kept.join("\n")}\n\n[showing lines ${total - kept.length + 1}-${total} of ${total}; ${suffix}${stoppedEarly}`,
+              output: `${shownHead.join("\n")}\n\n[... ${omitted} lines omitted ...]\n\n${kept.join("\n")}\n\n[showing lines 1-${shownHead.length} and ${first}-${total} of ${total}; ${suffix}${stoppedEarly}`,
               truncated: true,
               ...killed,
             }

@@ -384,6 +384,21 @@ export const incompleteAssistants = Effect.fn("SessionHistory.incompleteAssistan
   return yield* decodeMessageRows(db, rows)
 })
 
+/**
+ * Every stored message of a Session, oldest first, across all compactions, with user files left as refs. For readers
+ * that rebuild text from the whole chat, such as the notes and transcript files.
+ */
+export const all = Effect.fn("SessionHistory.all")(function* (db: DatabaseService, sessionID: SessionSchema.ID) {
+  const rows = yield* db
+    .select()
+    .from(SessionMessageTable)
+    .where(eq(SessionMessageTable.session_id, sessionID))
+    .orderBy(asc(SessionMessageTable.seq))
+    .all()
+    .pipe(Effect.orDie)
+  return yield* Effect.forEach(yield* withParts(db, rows), decodeStoredRow, { concurrency: 1 })
+})
+
 /** The id and text of the session's first user message. */
 export const firstUserMessage = Effect.fn("SessionHistory.firstUserMessage")(function* (
   db: DatabaseService,

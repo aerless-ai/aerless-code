@@ -18,6 +18,7 @@ import { Permission } from "../../permission.js"
 import DESCRIPTION from "../patch.txt"
 import GRAMMAR from "../patch-grammar.txt"
 import { fileDiff } from "./file-diff.js"
+import { ReadTracker } from "../read-tracker.js"
 
 export const name = "patch"
 
@@ -281,6 +282,18 @@ export const Plugin = {
                         : current.text,
                     )
                   }),
+                { discard: true },
+              )
+              // Files this patch wrote count as read, so a later edit doesn't ask for a re-read.
+              yield* Effect.forEach(
+                prepared,
+                (change) =>
+                  change.type === "delete"
+                    ? ReadTracker.forget(context.sessionID, change.target)
+                    : ReadTracker.record(
+                        context.sessionID,
+                        change.type === "update" && change.moveTarget ? change.moveTarget : change.target,
+                      ),
                 { discard: true },
               )
               const files = prepared.map((change) => {

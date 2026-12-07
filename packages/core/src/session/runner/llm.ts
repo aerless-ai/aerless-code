@@ -258,12 +258,15 @@ const layer = Layer.effect(
       let retryAttempt: number | undefined
       while (true) {
         // Reuse boundary preparation once; retries refresh context without delivering more input.
-        const loaded = initial ?? (yield* prepareContext(sessionID).pipe(Effect.flatMap(context.load)))
+        const full = initial ?? (yield* prepareContext(sessionID).pipe(Effect.flatMap(context.load)))
         initial = undefined
-        const stored = SessionImageRecovery.recall(loaded.session.metadata)
-        const memory = SessionImageRecovery.forModel(stored, loaded.model.ref)
-        if (memory !== stored) yield* rememberImages(loaded.session, memory)
-        const estimate = SessionCompaction.estimatePrompt(loaded)
+        const stored = SessionImageRecovery.recall(full.session.metadata)
+        const memory = SessionImageRecovery.forModel(stored, full.model.ref)
+        if (memory !== stored) yield* rememberImages(full.session, memory)
+        // Old tool outputs are cleared before a summary is needed; the summary then sees the same prefix.
+        const cleared = compaction.clearToolOutputs(full, SessionCompaction.estimatePrompt(full))
+        const loaded = cleared.context
+        const estimate = cleared.estimate
         const compacted = yield* compaction.compact({ reason: "auto", context: loaded, estimate })
         if (compacted.status === "failed") return yield* new StepFailedError({ error: compacted.error })
         if (compacted.status === "completed") {

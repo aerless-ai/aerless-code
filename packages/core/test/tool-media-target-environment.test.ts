@@ -206,7 +206,10 @@ describe("generate_video", () => {
         expect(yield* notice(result)).toContain(`Saved video: ${output}`)
         expect(new Uint8Array((yield* other.environment.files.read(output)).bytes)).toEqual(Uint8Array.of(...MP4, 0))
         expect(yield* Effect.promise(() => fs.readFile(output, "utf8"))).toBe("session\n")
-        expect(yield* Effect.promise(() => fs.readdir(tmp.path))).toEqual(["kite.mp4"])
+        // The chat's notes may land in .aerless once the notice's turn ends; nothing else is written there.
+        expect(
+          (yield* Effect.promise(() => fs.readdir(tmp.path))).filter((name) => name !== ".aerless"),
+        ).toEqual(["kite.mp4"])
       }).pipe(Effect.provide(makePluginTestLayer(undefined, videoProvider(starts), other.replacements)))
     }),
   )

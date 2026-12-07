@@ -177,7 +177,7 @@ describe("Shell on the process daemon", () => {
           env.daemon.exit(1, 0)
           const result = yield* shell.result(long)
           expect(result.capture?.output).toEndWith(
-            `line 3000\n\n[showing lines 1001-3000 of 3000; full output saved to ${long.file}]`,
+            `line 3000\n\n[showing lines 1-40 and 1041-3000 of 3000; full output saved to ${long.file}]`,
           )
 
           const failed = yield* shell.create({ shell: "/bin/sh", command: "failed" })

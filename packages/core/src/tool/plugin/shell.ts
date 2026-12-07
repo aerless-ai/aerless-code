@@ -240,7 +240,14 @@ const startJob = Effect.fnUntraced(function* (
     background: input.background,
     run: finished(shell, info).pipe(
       Effect.tap((output) => Deferred.succeed(settled, output)),
-      Effect.map((output) => resultMessages(output, input.timeout?.()).join("\n\n")),
+      // The notice of a background run always says how it ended and where its full output is.
+      Effect.map((output) =>
+        [
+          ...resultMessages(output, input.timeout?.()),
+          ...(output.exit === 0 ? ["Exit code: 0"] : []),
+          ...(output.truncated ? [] : [`Output file: ${info.file}`]),
+        ].join("\n\n"),
+      ),
       // Interrupting the job (its registry closing) stops the command too, unless the server is handing its daemon
       // over: then the command keeps running for the next server.
       Effect.onInterrupt(() =>
