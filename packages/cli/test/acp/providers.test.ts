@@ -24,6 +24,19 @@ describe("acp _aerless/providers over the wire", () => {
     })
   })
 
+  test("the first list on a cold location waits for the catalog plugins instead of answering []", async () => {
+    await using acp = await startWire()
+    const plugins = acp.server.catalog.plugins.splice(0)
+    const integrations = acp.server.integrations.splice(0)
+    await acp.initialize()
+    void Bun.sleep(200).then(() => {
+      acp.server.integrations.push(...integrations)
+      acp.server.catalog.plugins.push(...plugins)
+    })
+    const list = (await acp.requestExt("_aerless/providers/list", {})) as Array<{ id: string }>
+    expect(list.map((item) => item.id)).toEqual(["openai", "acme", "zeta"])
+  })
+
   test("saves the key through the credential store and returns the provider's models", async () => {
     await using acp = await startWire()
     await acp.initialize()

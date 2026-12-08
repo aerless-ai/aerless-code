@@ -1,5 +1,5 @@
 import type { OpenCodeClient } from "@opencode/client/effect"
-import { Effect } from "effect"
+import { Effect, Schedule } from "effect"
 import { integrationPriority } from "../commands/handlers/auth/shared"
 import { ACPClient } from "./client"
 import { ACPError } from "./error"
@@ -19,19 +19,27 @@ export type DisconnectRequest = { readonly providerId: string }
 
 // The AERLESS gateway is the agent's own provider: its key is the account's, never set here.
 const OWN_PROVIDER = "aerless"
+// The upstream project's own paid gateways: not offered inside AERLESS.
+const HIDDEN = new Set([OWN_PROVIDER, "opencode", "opencode-go"])
 const location = () => ({ directory: process.cwd() })
 const refused = (message: string, field: string) => new ACPError.InvalidRequestError({ message, field })
+const poll = Schedule.spaced("25 millis").pipe(Schedule.upTo({ duration: "5 seconds" }))
 
 export function make(client: OpenCodeClient) {
+  // A cold Location answers reads before its plugins (the models.dev catalog among them) have activated, so the first
+  // list came back empty. Wait for activation the way the session catalog does (catalog.ts).
   const integrations = () =>
-    client.integration.list({ location: location() }).pipe(
+    client.plugin.list({ location: location() }).pipe(
+      Effect.repeat({ until: (plugins) => plugins.data.length > 0, schedule: poll }),
+      Effect.ignore,
+      Effect.andThen(client.integration.list({ location: location() })),
       Effect.map((response) => response.data),
       Effect.catch(ACPClient.classify),
     )
 
   const find = Effect.fnUntraced(function* (providerId: string) {
     const found =
-      providerId === OWN_PROVIDER ? undefined : (yield* integrations()).find((item) => item.id === providerId)
+      HIDDEN.has(providerId) ? undefined : (yield* integrations()).find((item) => item.id === providerId)
     if (!found || found.metadata?.source === "mcp") return yield* refused("unknown provider", "providerId")
     return found
   })
@@ -71,7 +79,7 @@ export function make(client: OpenCodeClient) {
           .reduce((sum, item) => sum + (counts.get(item.id) ?? 0), 0) ||
         (counts.get(id) ?? 0)
       return items
-        .filter((item) => item.id !== OWN_PROVIDER && item.metadata?.source !== "mcp")
+        .filter((item) => !HIDDEN.has(item.id) && item.metadata?.source !== "mcp")
         .map((item) => {
           const kinds = new Set(
             item.methods
