@@ -63,3 +63,23 @@ describe("ShellResult.output", () => {
     expect(ShellResult.notice(removed)).toBeUndefined()
   })
 })
+
+describe("ShellResult.clean", () => {
+  test("drops colour codes and window titles", () => {
+    expect(ShellResult.clean("\x1b[31mred\x1b[0m \x1b]0;title\x07done")).toBe("red done")
+  })
+
+  test("keeps only the last state of a progress bar", () => {
+    expect(ShellResult.clean("get 10%\rget 50%\rget 100%\nok\r\n")).toBe("get 100%\nok\n")
+  })
+
+  test("folds runs of the same line and leaves pairs alone", () => {
+    expect(ShellResult.clean("warn\nwarn\nwarn\nwarn\nx\ny\ny")).toBe("warn\n… (same line 3 more times)\nx\ny\ny")
+  })
+
+  test("reaches the model through output and interrupted", () => {
+    const capture = { output: "\x1b[32mok\x1b[0m\n", truncated: false }
+    expect(ShellResult.output({ info: info("exited"), capture }).output).toBe("ok\n")
+    expect(ShellResult.interrupted({ info: info("killed"), capture }).output).toBe("ok")
+  })
+})

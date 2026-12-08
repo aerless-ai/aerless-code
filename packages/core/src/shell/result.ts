@@ -20,9 +20,36 @@ export const unavailable: Shell.Output = {
   truncated: false,
 }
 
+// Terminal colours, cursor moves and window titles: commands run with TERM=xterm-256color, so they print them.
+const ANSI = /\x1b\[[0-?]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g
+
+/**
+ * What the model reads of a command's output: no escape codes, only the last state of a line redrawn with `\r` (progress
+ * bars), and runs of the same line folded into one. The output file keeps every byte.
+ */
+export function clean(text: string) {
+  const lines = text
+    .replace(ANSI, "")
+    .replace(/\r+\n/g, "\n")
+    .split("\n")
+    .map((line) => line.split("\r").findLast((part) => part.trim() !== "") ?? "")
+  const kept: string[] = []
+  for (let i = 0; i < lines.length; ) {
+    let end = i + 1
+    while (end < lines.length && lines[end] === lines[i]) end++
+    kept.push(lines[i]!)
+    const more = end - i - 1
+    // ponytail: only exact repeats; near-duplicates (counters, timestamps) stay as they are.
+    if (more > 1) kept.push(`… (same line ${more} more times)`)
+    else if (more === 1) kept.push(lines[i]!)
+    i = end
+  }
+  return kept.join("\n")
+}
+
 export function output(result: Result): Output {
   return {
-    output: result.capture?.output ?? unavailable.output,
+    output: result.capture ? clean(result.capture.output) : unavailable.output,
     truncated: result.capture?.truncated ?? false,
     ...(result.info.exit !== undefined ? { exit: result.info.exit } : {}),
     ...(result.info.signal !== undefined ? { signal: result.info.signal } : {}),
@@ -35,7 +62,7 @@ export function output(result: Result): Output {
 // where the full output is, and the shell ID, even when the output fits (which `output` leaves unsaid). `output` and
 // `notice` are its two parts, so a renderer can show the output like a finished call's, then the notice.
 export function interrupted(result: Result) {
-  const capture = result.capture
+  const capture = result.capture && { ...result.capture, output: clean(result.capture.output) }
   const stopping = result.info.status === "running" ? "; it is still being stopped" : ""
   const stopped = `Command interrupted by the user (shell ID: ${result.info.id})${stopping}.`
   const [output, notice] = !capture
