@@ -49,6 +49,48 @@ describe("toSessionError", () => {
     })
   })
 
+  test("keeps the gateway's code, period, reset, charge and action from its error envelope", () => {
+    const body = JSON.stringify({
+      error: {
+        message: "You have used this 3-hour allowance.",
+        code: "plan_limit",
+        period: "window",
+        resets_at: "2027-01-01T14:00:00.000Z",
+        charged: false,
+        action: "add_credit",
+        param: null,
+      },
+    })
+    const refused = RequestExecutor.httpFailure({
+      message: "You have used this 3-hour allowance.",
+      url: "https://gateway.test/v1/chat/completions",
+      status: 402,
+      responseBody: body,
+    })
+    expect(toSessionError(refused)).toEqual({
+      type: "provider.quota",
+      message: "You have used this 3-hour allowance.",
+      status: 402,
+      response: { body },
+      code: "plan_limit",
+      period: "window",
+      charged: false,
+      action: "add_credit",
+      limitResetsAt: Date.parse("2027-01-01T14:00:00.000Z"),
+    })
+
+    // A safety block keeps its status and words instead of reading as a missing credential.
+    const blocked = RequestExecutor.httpFailure({
+      message: "This request was blocked to keep minors safe.",
+      url: "https://gateway.test/v1/chat/completions",
+      status: 403,
+      responseBody: JSON.stringify({ error: { message: "x", code: "minor_safety", charged: "no", action: 1 } }),
+    })
+    expect(toSessionError(blocked)).toMatchObject({ type: "provider.content-filter", status: 403, code: "minor_safety" })
+    expect(toSessionError(blocked)).not.toHaveProperty("charged")
+    expect(toSessionError(blocked)).not.toHaveProperty("action")
+  })
+
   test("maps every AI error reason to the open wire type", () => {
     expect(toSessionError(llm(new RateLimitError({ message: "rate", retryAfterMs: 123 })))).toEqual({
       type: "provider.rate-limit",
@@ -212,6 +254,7 @@ describe("toSessionError", () => {
         type: "provider.chatgpt-limit",
         message: "ChatGPT usage limit reached. Check ChatGPT Settings → Usage for details.",
         response: { body },
+        code: "subscription_sharing_usage_limit_exceeded",
       })
   })
 

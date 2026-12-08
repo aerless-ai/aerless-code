@@ -1,7 +1,7 @@
 import { AIError, ToolFailure, type FinishReasonDetails } from "@opencode/ai/effect"
 import { Tool } from "@opencode/schema/tool"
 import { SessionError } from "@opencode/schema/session-error"
-import { PlatformError } from "effect"
+import { Option, PlatformError, Schema } from "effect"
 import { AppProcess } from "@opencode/util/process"
 import { Environment } from "../environment/index.js"
 import { Machine } from "../machine/index.js"
@@ -158,6 +158,25 @@ function gatewayLimit(reason: AIError["reason"]) {
   }
 }
 
+// The AERless gateway's envelope `{"error":{message,code,period,resets_at,charged,action}}`, sent as an HTTP body or
+// as one streamed `data:` frame; fields of another type are left out.
+function gatewayEnvelope(body: string | undefined) {
+  const error = Option.getOrUndefined(decodeEnvelope(body?.trim().replace(/^data:\s*/, "") ?? ""))?.error
+  if (!error) return {}
+  const resets = typeof error.resets_at === "string" ? Date.parse(error.resets_at) : Number(error.resets_at)
+  return {
+    ...(typeof error.code === "string" && error.code ? { code: error.code } : {}),
+    ...(typeof error.period === "string" && error.period ? { period: error.period } : {}),
+    ...(typeof error.charged === "boolean" ? { charged: error.charged } : {}),
+    ...(typeof error.action === "string" && error.action ? { action: error.action } : {}),
+    ...(Number.isFinite(resets) && resets > 0 ? { limitResetsAt: Math.round(resets < 1e11 ? resets * 1000 : resets) } : {}),
+  }
+}
+
+const decodeEnvelope = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ error: Schema.Record(Schema.String, Schema.Unknown) })),
+)
+
 function providerError(type: string, reason: AIError["reason"]): SessionError.Error {
   const status = reason.http?.status
   const retryAfterMs = "retryAfterMs" in reason ? reason.retryAfterMs : undefined
@@ -167,6 +186,8 @@ function providerError(type: string, reason: AIError["reason"]): SessionError.Er
     ...(status === undefined ? {} : { status }),
     ...(reason.body === undefined ? {} : { response: { body: reason.body } }),
     ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+    // The headers' reset wins over the body's.
+    ...gatewayEnvelope(reason.body),
     ...gatewayLimit(reason),
   }
 }

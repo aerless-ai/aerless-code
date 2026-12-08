@@ -138,7 +138,9 @@ const CONTENT_POLICY_CODES = new Set([
   "prohibited_content",
   "blocklist",
   "image_safety",
+  // The AERless gateway's input and output checks, as an HTTP 403 or a mid-stream error frame.
   "content_blocked",
+  "minor_safety",
 ])
 // OpenCode Zen replaces upstream codes outside its allow-list but keeps the original
 // as a `[code]` label at the start of the rewritten message.

@@ -981,6 +981,10 @@ export type ExperimentalSessionLogOutput =
               readonly limitReason?: string | undefined
               readonly limitLane?: string | undefined
               readonly limitResetsAt?: number | undefined
+              readonly code?: string | undefined
+              readonly period?: string | undefined
+              readonly charged?: boolean | undefined
+              readonly action?: string | undefined
             }
           }
         }
@@ -1164,6 +1168,10 @@ export type ExperimentalSessionLogOutput =
               readonly limitReason?: string | undefined
               readonly limitLane?: string | undefined
               readonly limitResetsAt?: number | undefined
+              readonly code?: string | undefined
+              readonly period?: string | undefined
+              readonly charged?: boolean | undefined
+              readonly action?: string | undefined
             }
             readonly finish?: "content-filter" | undefined
             readonly rawFinish?: string | undefined
@@ -1356,6 +1364,10 @@ export type ExperimentalSessionLogOutput =
               readonly limitReason?: string | undefined
               readonly limitLane?: string | undefined
               readonly limitResetsAt?: number | undefined
+              readonly code?: string | undefined
+              readonly period?: string | undefined
+              readonly charged?: boolean | undefined
+              readonly action?: string | undefined
             }
             readonly content?:
               | readonly [
@@ -1407,6 +1419,10 @@ export type ExperimentalSessionLogOutput =
               readonly limitReason?: string | undefined
               readonly limitLane?: string | undefined
               readonly limitResetsAt?: number | undefined
+              readonly code?: string | undefined
+              readonly period?: string | undefined
+              readonly charged?: boolean | undefined
+              readonly action?: string | undefined
             }
           }
         }
@@ -1472,6 +1488,10 @@ export type ExperimentalSessionLogOutput =
               readonly limitReason?: string | undefined
               readonly limitLane?: string | undefined
               readonly limitResetsAt?: number | undefined
+              readonly code?: string | undefined
+              readonly period?: string | undefined
+              readonly charged?: boolean | undefined
+              readonly action?: string | undefined
             }
             readonly inputID?: SessionMessage.ID | undefined
             readonly cost?: Money.USD | undefined

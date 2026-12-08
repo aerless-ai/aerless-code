@@ -202,20 +202,34 @@ export function projectChild(ctx: TurnContext, child: Child) {
 
 export function failure(state: TurnState) {
   const error = state.stepError ?? state.executionError
-  if (error?.type === "provider.auth") return new ACPError.AuthRequiredError()
-  if (error && error.type !== "aborted" && error.type !== "provider.content-filter") {
-    return new ACPError.ServiceFailureError({
-      safeMessage: error.message || "Aerless Code prompt failed",
-      service: "session",
-      errorName: error.type,
-      status: error.status,
-      retryAfterMs: error.retryAfterMs,
-      resetsAt: error.limitResetsAt,
-      limitReason: error.limitReason,
-      limitLane: error.limitLane,
-    })
+  if (!error || error.type === "aborted") return undefined
+  const refusal = {
+    status: error.status,
+    code: error.code,
+    period: error.period,
+    charged: error.charged,
+    action: error.action,
   }
-  return undefined
+  // Only a refused model call with no status is a missing credential; a 403 (a key limited to other models, a
+  // safety block, a banned account) is the server's refusal in its own words.
+  if (error.type === "provider.auth" && (error.status === undefined || error.status === 401))
+    return new ACPError.AuthRequiredError({
+      ...(error.status === undefined ? {} : { safeMessage: error.message, errorName: error.type }),
+      ...refusal,
+    })
+  // A model's own content filter ends the turn as a refusal; a server's block, which names its code, says why.
+  if (error.type === "provider.content-filter" && error.code === undefined && error.status === undefined)
+    return undefined
+  return new ACPError.ServiceFailureError({
+    safeMessage: error.message || "Aerless Code prompt failed",
+    service: "session",
+    errorName: error.type,
+    ...refusal,
+    retryAfterMs: error.retryAfterMs,
+    resetsAt: error.limitResetsAt,
+    limitReason: error.limitReason,
+    limitLane: error.limitLane,
+  })
 }
 
 export function response(state: TurnState, sessionID: string, terminal: Terminal): PromptResponse {

@@ -177,6 +177,25 @@ const rows: Row[] = [
     expected: { terminal: "succeeded", failure: "ACPAuthRequiredError" },
   },
   {
+    name: "fails a refused 403 as the server's refusal, not as auth required",
+    events: live(
+      failed(root, {
+        type: "provider.auth",
+        message: "This API key cannot use this model.",
+        status: 403,
+        code: "forbidden",
+      }),
+    ),
+    expected: { failure: "ACPServiceFailureError" },
+  },
+  {
+    name: "fails a gateway content block with its words instead of a silent refusal",
+    events: live(
+      failed(root, { type: "provider.content-filter", message: "Blocked.", status: 403, code: "content_blocked" }),
+    ),
+    expected: { failure: "ACPServiceFailureError" },
+  },
+  {
     name: "fails other execution failures as service failures",
     events: live(failed(root, { type: "provider.rate-limit", message: "slow down" })),
     expected: { failure: "ACPServiceFailureError" },

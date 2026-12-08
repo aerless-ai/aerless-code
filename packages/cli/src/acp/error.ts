@@ -37,7 +37,26 @@ export class SessionBusyError extends Schema.TaggedError<SessionBusyError>()("AC
   sessionId: Schema.String,
 }) {}
 
-export class AuthRequiredError extends Schema.TaggedError<AuthRequiredError>()("ACPAuthRequiredError", {}) {}
+// What the gateway said about a refused model call, handed to the client as fields of the error's data.
+const RefusalFields = {
+  /** HTTP status of the refused model call. */
+  status: Schema.optional(Schema.Int),
+  /** The gateway's `error.code`, such as `plan_limit`, `key_limit`, `minor_safety` or `invalid_api_key`. */
+  code: Schema.optional(Schema.String),
+  /** Which plan allowance a `plan_limit` names: `window`, `week` or `plan`. */
+  period: Schema.optional(Schema.String),
+  /** Whether the gateway charged for the refused request. */
+  charged: Schema.optional(Schema.Boolean),
+  /** What the gateway suggests next: `add_credit`, `wait`, `retry` or `none`. */
+  action: Schema.optional(Schema.String),
+}
+
+/** A provider that wants a credential; a refused model call keeps its status, code and the server's words. */
+export class AuthRequiredError extends Schema.TaggedError<AuthRequiredError>()("ACPAuthRequiredError", {
+  safeMessage: Schema.optional(Schema.String),
+  errorName: Schema.optional(Schema.String),
+  ...RefusalFields,
+}) {}
 
 export class UnknownAuthMethodError extends Schema.TaggedError<UnknownAuthMethodError>()("ACPUnknownAuthMethodError", {
   methodId: Schema.String,
@@ -52,8 +71,7 @@ export class ServiceFailureError extends Schema.TaggedError<ServiceFailureError>
   safeMessage: Schema.String,
   service: Schema.optional(Schema.String),
   errorName: Schema.optional(Schema.String),
-  /** HTTP status of the refused model call. */
-  status: Schema.optional(Schema.Int),
+  ...RefusalFields,
   /** How long the provider asked to wait, in milliseconds. */
   retryAfterMs: Schema.optional(Schema.Int),
   /** When a gateway allowance resets, in epoch milliseconds. */
@@ -130,7 +148,13 @@ export function toRequestError(error: Error): RequestError {
         `additional directory must be an absolute path without glob characters: ${error.directory}`,
       )
     case "ACPAuthRequiredError":
-      return RequestError.authRequired({}, "provider authentication required")
+      return RequestError.authRequired(
+        {
+          ...(error.errorName ? { errorName: error.errorName } : {}),
+          ...refusalData(error),
+        },
+        error.safeMessage || "provider authentication required",
+      )
     case "ACPUnknownAuthMethodError":
       return RequestError.invalidParams({ methodId: error.methodId }, `unknown auth method: ${error.methodId}`)
     case "ACPInvalidRequestError":
@@ -140,7 +164,7 @@ export function toRequestError(error: Error): RequestError {
         {
           ...(error.service ? { service: error.service } : {}),
           ...(error.errorName ? { errorName: error.errorName } : {}),
-          ...(error.status === undefined ? {} : { status: error.status }),
+          ...refusalData(error),
           ...(error.retryAfterMs === undefined ? {} : { retryAfterMs: error.retryAfterMs }),
           ...(error.resetsAt === undefined ? {} : { resetsAt: error.resetsAt }),
           ...(error.limitReason ? { limitReason: error.limitReason } : {}),
@@ -153,6 +177,16 @@ export function toRequestError(error: Error): RequestError {
   }
   const exhaustive: never = error
   return exhaustive
+}
+
+function refusalData(error: AuthRequiredError | ServiceFailureError) {
+  return {
+    ...(error.status === undefined ? {} : { status: error.status }),
+    ...(error.code ? { code: error.code } : {}),
+    ...(error.period ? { period: error.period } : {}),
+    ...(error.charged === undefined ? {} : { charged: error.charged }),
+    ...(error.action ? { action: error.action } : {}),
+  }
 }
 
 export function fromUnknown(error: unknown) {

@@ -44,6 +44,32 @@ describe("acp limit failures", () => {
   })
 })
 
+describe("acp refusals", () => {
+  test("keeps a refused credential's status, code and words, and the generic words with no status", () => {
+    expect(
+      ACPError.toRequestError(
+        new ACPError.AuthRequiredError({
+          safeMessage: "This API key is not valid.",
+          errorName: "provider.auth",
+          status: 401,
+          code: "invalid_api_key",
+          charged: false,
+          action: "none",
+        }),
+      ).toErrorResponse(),
+    ).toEqual({
+      code: -32000,
+      message: "Authentication required: This API key is not valid.",
+      data: { errorName: "provider.auth", status: 401, code: "invalid_api_key", charged: false, action: "none" },
+    })
+    expect(ACPError.toRequestError(new ACPError.AuthRequiredError({})).toErrorResponse()).toEqual({
+      code: -32000,
+      message: "Authentication required: provider authentication required",
+      data: {},
+    })
+  })
+})
+
 describe("acp error boundary over the wire", () => {
   test.each<[string, (acp: Wire) => void, string[]]>([
     ["ends", (acp) => acp.server.closeEvents(), []],
