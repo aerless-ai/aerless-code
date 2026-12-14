@@ -178,6 +178,20 @@ describe("Config", () => {
               ),
             ),
           ),
+          Effect.andThen(
+            // claudeHome false skips only ~/.claude; the project's own .claude still loads.
+            Effect.gen(function* () {
+              const config = yield* Config.Service
+              const compatibility = yield* config.compatibility!()
+              expect(compatibility.claude.filter((item) => inFixture(tmp.path, item))).toEqual([
+                AbsolutePath.make(path.join(project, ".claude")),
+              ])
+            }).pipe(
+              Effect.provide(
+                testLayer(project, global, project, undefined, undefined, undefined, undefined, { claudeHome: false }),
+              ),
+            ),
+          ),
         )
       }),
     ),

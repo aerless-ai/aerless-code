@@ -67,6 +67,8 @@ export const Options = Schema.Struct({
   system: Schema.optional(Schema.Union([Schema.Boolean, Schema.String])),
   // false skips ~/.claude and project .claude dirs.
   claude: Schema.optional(Schema.Boolean),
+  // false skips only ~/.claude (the user's own Claude Code skills); project .claude dirs still load.
+  claudeHome: Schema.optional(Schema.Boolean),
   file: Schema.optional(Schema.String),
   content: Schema.optional(Schema.String),
 })

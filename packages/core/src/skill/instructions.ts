@@ -13,19 +13,21 @@ const Summary = Schema.Struct({
 })
 type Summary = typeof Summary.Type
 
-const entries = (skills: ReadonlyArray<Summary>) =>
-  skills.flatMap((skill) => [
-    "  <skill>",
-    `    <id>${skill.id}</id>`,
-    `    <name>${skill.name}</name>`,
-    `    <description>${skill.description}</description>`,
-    "  </skill>",
-  ])
+// The list rides on every request, so each skill gets one short line; the skill tool loads the full text when used.
+const LIMIT = 200
+const brief = (text: string) => {
+  const flat = text.replace(/\s+/g, " ").trim()
+  if (flat.length <= LIMIT) return flat
+  const cut = flat.slice(0, LIMIT)
+  return `${cut.slice(0, cut.lastIndexOf(" ") > LIMIT / 2 ? cut.lastIndexOf(" ") : LIMIT).replace(/[\s,;:.…-]+$/, "")}…`
+}
+
+const entries = (skills: ReadonlyArray<Summary>) => skills.map((skill) => `- ${skill.id}: ${brief(skill.description)}`)
 
 const render = (skills: ReadonlyArray<Summary>) =>
   [
     "Skills provide specialized instructions and workflows for specific tasks.",
-    "Use the skill tool to load a skill when a task matches its description.",
+    "Use the skill tool with a skill's ID to load it when a task matches its description.",
     "The user may also invoke a skill directly. When that happens, its instructions appear in the conversation as a <skill_content> block, the same shape the skill tool returns. A skill that is already present this way does not need to be invoked again.",
     ...(skills.length === 0
       ? ["No skills are currently available."]

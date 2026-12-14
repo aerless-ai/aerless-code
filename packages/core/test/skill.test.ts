@@ -59,7 +59,7 @@ describe("Skill", () => {
       expect(yield* skills.get(Skill.ID.make("team:review"))).toEqual(info("team:review", "Review"))
       const instructions = yield* SkillInstructions.Service
       const guidance = yield* instructions.load([]).pipe(Effect.flatMap(readInitial))
-      expect(guidance.text).toContain("<id>team:review</id>")
+      expect(guidance.text).toContain("- team:review: Review")
       expect(guidance.text).not.toContain("deploy")
 
       yield* setOrganizationPolicy([{ action: "skill.use", resource: "team:review", effect: "deny" }])

@@ -58,14 +58,10 @@ describe("SkillInstructions", () => {
       expect(initialized.text).toBe(
         [
           "Skills provide specialized instructions and workflows for specific tasks.",
-          "Use the skill tool to load a skill when a task matches its description.",
+          "Use the skill tool with a skill's ID to load it when a task matches its description.",
           "The user may also invoke a skill directly. When that happens, its instructions appear in the conversation as a <skill_content> block, the same shape the skill tool returns. A skill that is already present this way does not need to be invoked again.",
           "<available_skills>",
-          "  <skill>",
-          "    <id>effect</id>",
-          "    <name>Effect</name>",
-          "    <description>Build applications with Effect</description>",
-          "  </skill>",
+          "- effect: Build applications with Effect",
           "</available_skills>",
         ].join("\n"),
       )
@@ -101,11 +97,7 @@ describe("SkillInstructions", () => {
       expect(added.text).toBe(
         [
           "New skills are available in addition to those previously listed:",
-          "  <skill>",
-          "    <id>debugging</id>",
-          "    <name>Debugging</name>",
-          "    <description>Diagnose hard bugs</description>",
-          "  </skill>",
+          "- debugging: Diagnose hard bugs",
         ].join("\n"),
       )
 
@@ -131,14 +123,24 @@ describe("SkillInstructions", () => {
       expect(changed.text).toBe(
         [
           "The following skills have changed. Each entry replaces the previously listed skill with the same ID:",
-          "  <skill>",
-          "    <id>effect</id>",
-          "    <name>Effect</name>",
-          "    <description>Build applications with Effect v4</description>",
-          "  </skill>",
+          "- effect: Build applications with Effect v4",
         ].join("\n"),
       )
     }).pipe(Effect.provide(layer(() => skills)))
+  })
+
+  it.effect("keeps each skill to one line and cuts long descriptions at a word", () => {
+    const agent = Agent.Info.make(Agent.Info.default(build))
+    const long = Skill.Info.make({ ...effect, description: `Use when\n  ${"building apps with Effect ".repeat(20)}` })
+    return Effect.gen(function* () {
+      const instructions = yield* SkillInstructions.Service
+      const line = (yield* instructions.load(agent.permissions).pipe(Effect.flatMap(readInitial))).text
+        .split("\n")
+        .find((l) => l.startsWith("- effect: "))!
+      expect(line.startsWith("- effect: Use when building apps with Effect")).toBe(true)
+      expect(line).toMatch(/[a-z]…$/)
+      expect(line.length).toBeLessThanOrEqual("- effect: ".length + 201)
+    }).pipe(Effect.provide(layer(() => [long])))
   })
 
   it.effect("omits instructions when the selected agent denies all skills", () => {
@@ -178,7 +180,7 @@ describe("SkillInstructions", () => {
       const instructions = yield* SkillInstructions.Service
       expect(
         (yield* instructions.load(agent.permissions).pipe(Effect.flatMap(readInitial))).text,
-      ).toContain("<name>Effect</name>")
+      ).toContain("- effect: Build applications with Effect")
     }).pipe(Effect.provide(layer(() => [effect])))
   })
 
