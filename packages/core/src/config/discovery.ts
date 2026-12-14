@@ -165,7 +165,7 @@ export const discover = Effect.fn("ConfigDiscovery.discover")(function* (options
         ? []
         : [
             ...new Set([
-              ...(globalEnabled ? [globalClaudeDirectory] : []),
+              ...(globalEnabled && options?.claudeHome !== false ? [globalClaudeDirectory] : []),
               ...visible.filter((item) => path.basename(item) === ".claude").toReversed(),
             ]),
           ],

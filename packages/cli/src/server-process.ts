@@ -137,6 +137,8 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
               truthy(process.env.OPENCODE_DISABLE_CLAUDE_CODE) ||
               truthy(process.env.OPENCODE_DISABLE_CLAUDE_CODE_SKILLS)
             ),
+            // ~/.claude often holds a hundred Claude Code skills, all listed on every request: opt in to read them.
+            claudeHome: truthy(process.env.AERLESS_CLAUDE_CODE_SKILLS),
             file: process.env.OPENCODE_CONFIG,
             content: process.env.OPENCODE_CONFIG_CONTENT,
           },
